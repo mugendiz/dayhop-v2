@@ -2,15 +2,14 @@
 // Single source of truth for what Free vs Pro can do. Routes never hardcode
 // tier logic — they ask here, then compare against usage counts.
 //
-// Follows the app's fail-soft pattern:
-//   - Stripe not configured → "preview" tier (everything unlocked, matching
-//     the existing behavior where limits only turn on once billing is live).
-//   - Billing lookup fails → fail OPEN for this request (never lock a paying
-//     user out because Stripe/Supabase hiccuped).
+// Since 2026-11-17 DayHop Pro is free for everyone, so entitlementsFor()
+// returns PRO_TIER for every caller (admins keep ADMIN_TIER). The tier
+// constants below stay exported: the planner routes and the client still
+// read them, and the free tier is kept as a named shape in case a paid
+// tier ever returns.
 //
 // A `null` limit means unlimited.
 
-const billing = require('./billing');
 
 // 3 generates/day: enough to plan a real day (first try + two refinements),
 // scarce enough that the daily reset is felt — the "come back tomorrow"
@@ -62,21 +61,17 @@ function isAdmin(user) {
 /**
  * Resolve the capability set for a caller. Accepts the authenticated user
  * object ({ id, email }) when available — needed for the admin check — or a
- * bare user id; null/undefined means guest (guests are always free tier once
- * billing is configured — Pro requires an account to attach the sub to).
+ * bare user id; null/undefined means guest.
+ *
+ * Since 2026-11-17 DayHop Pro is free for everyone: every caller gets the
+ * Pro tier. The admin check stays first so admins keep the admin tier
+ * (unlimited everything plus the admin dashboard). There is no free tier
+ * left to fall back to, and no Stripe lookup happens here anymore.
  */
 async function entitlementsFor(userOrId) {
   const user = userOrId && typeof userOrId === 'object' ? userOrId : null;
-  const userId = user ? user.id : userOrId;
   if (isAdmin(user)) return ADMIN_TIER;
-  if (!billing.isConfigured()) return PREVIEW_TIER;
-  if (!userId) return FREE_TIER;
-  try {
-    return (await billing.isPro(userId)) ? PRO_TIER : FREE_TIER;
-  } catch (err) {
-    console.warn('[entitlements] isPro check failed (failing open):', err.message);
-    return PREVIEW_TIER;
-  }
+  return PRO_TIER;
 }
 
 module.exports = { entitlementsFor, isAdmin, FREE_TIER, PRO_TIER, PREVIEW_TIER, ADMIN_TIER, MAX_TRIP_DAYS, ADMIN_EMAILS };

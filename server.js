@@ -142,10 +142,10 @@ app.use(cors({
 app.use(require('./services/requestContext').middleware);
 // Stripe webhook needs the raw body for signature verification, so it mounts
 // BEFORE the JSON parser. Everything else gets parsed JSON as usual.
-app.post('/api/billing/webhook', express.raw({ type: 'application/json' }), require('./routes/billingWebhook'));
+app.post('/api/billing/webhook', express.raw({ type: 'application/json', limit: '256kb' }), require('./routes/billingWebhook'));
 // Resend delivery webhooks (outreach CRM signals) — Svix signatures need the
 // raw bytes too, so this also mounts ahead of the JSON parser.
-app.post('/api/webhooks/resend', express.raw({ type: 'application/json' }), require('./routes/resendWebhook'));
+app.post('/api/webhooks/resend', express.raw({ type: 'application/json', limit: '256kb' }), require('./routes/resendWebhook'));
 app.use(express.json({ limit: '100kb' }));
 
 // Minified shell (build.js output, produced on postinstall). URL space is
@@ -322,6 +322,7 @@ const weatherLimiter = rateLimit({
   message: { error: 'RATE_LIMITED', message: 'Slow down a little.' }
 });
 app.use('/api/weather', weatherLimiter, require('./routes/weather'));
+app.use('/api/winter', weatherLimiter, require('./routes/winter'));
 // Checkout/portal POSTs each hit Stripe's API — cheap, but not free to spam.
 const billingLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -500,6 +501,17 @@ app.get('/health', (req, res) => {
     // Did everything fire? Last-run stamps for every scheduled job (resets
     // on deploy — check process_uptime_hours before reading absence as death).
     schedulers: require('./services/heartbeat').status(),
+    // Operator-only memory window (Render free tier is 512 MB). RSS includes
+    // native sharp/PDF buffers; heap alone would understate the risk.
+    memory: (() => {
+      const m = process.memoryUsage();
+      const mb = n => Math.round(n / 1048576 * 10) / 10;
+      return {
+        rss_mb: mb(m.rss), heap_used_mb: mb(m.heapUsed), heap_total_mb: mb(m.heapTotal),
+        external_mb: mb(m.external), array_buffers_mb: mb(m.arrayBuffers || 0),
+        uptime_hours: Math.round(process.uptime() / 360) / 10
+      };
+    })(),
     // Metered-API spend today vs. MAPS_DAILY_BUDGET_USD, per SKU, plus
     // whether the shared L2 cache is live (services/apiCache.js).
     maps_usage: require('./services/apiCache').usageStatus(),
@@ -683,6 +695,20 @@ process.on('unhandledRejection', (reason) => {
 // public URL counts as inbound traffic and keeps it warm. Render injects
 // RENDER_EXTERNAL_URL automatically; set KEEP_ALIVE_URL to override, or
 // KEEP_ALIVE_URL=off to disable (e.g. after moving to a paid instance).
+// Memory watchdog: log before Render kills the process, so the next notice
+// comes with a slope in the logs instead of a mystery. 400 MB leaves room
+// under the 512 MB free-tier ceiling; warn at most every 30 min.
+{
+  let lastWarn = 0;
+  setInterval(() => {
+    const m = process.memoryUsage();
+    if (m.rss > 400 * 1024 * 1024 && Date.now() - lastWarn > 30 * 60 * 1000) {
+      lastWarn = Date.now();
+      console.warn(`[memory] rss=${Math.round(m.rss / 1048576)}MB heapUsed=${Math.round(m.heapUsed / 1048576)}MB external=${Math.round(m.external / 1048576)}MB uptimeH=${(process.uptime() / 3600).toFixed(1)}`);
+    }
+  }, 5 * 60 * 1000).unref();
+}
+
 const keepAliveBase = process.env.KEEP_ALIVE_URL || process.env.RENDER_EXTERNAL_URL;
 if (isProd && keepAliveBase && keepAliveBase !== 'off') {
   const ping = () => fetch(new URL('/health', keepAliveBase)).catch(() => {});
@@ -750,28 +776,42 @@ if (process.env.DREAM_SEEDS !== 'off') {
   }, 15 * 1000).unref();
 }
 
-// Revenue-leak sweeps (2026-10-19): abandoned-checkout recovery + newsletter
-// confirm nudge. Every 15 minutes. Both are idempotent and fail-soft.
-// RECOVERY_SWEEP=off disables the pair (manual: admin endpoints below).
-// The recovery email itself additionally requires RECOVERY_EMAILS=on — the
-// copy is DRAFT until Andrew approves it, so a deploy alone never sends.
+// Recurring sweeps (2026-10-19): newsletter confirm nudge, Go Now alerts,
+// Santa parade reminders, testimonial ask. Every 15 minutes. All are
+// idempotent and fail-soft.
+// RECOVERY_SWEEP=off disables the set (manual: admin endpoints below).
+//
+// The abandoned-checkout recovery sweep died with paid checkout on
+// 2026-11-17 (no checkout exists to abandon); the call was removed, not
+// the service — services/checkoutRecovery.js stays for the admin endpoints
+// and any legacy lookup. The 7-day testimonial ask below still runs, but
+// its trigger died with purchases: no new guide purchase can ever arm it,
+// so it sends nothing until a new trigger is built (if Andrew wants one).
 if (process.env.RECOVERY_SWEEP !== 'off') {
-  const sweep = () => {
+  let sweepRunning = false;
+  const sweep = async () => {
+    if (sweepRunning) return; // a slow sweep must not stack copies of itself
+    sweepRunning = true;
+    try {
     require('./services/heartbeat').record('recovery_sweep');
-    require('./services/checkoutRecovery').runRecoverySweep()
-      .catch(err => console.warn('[recovery] sweep failed:', err.message));
-    // Go Now status alerts: a watched Toronto washroom opened or closed.
-    require('./services/goAlerts').runAlertSweep()
-      .catch(err => console.warn('[go-alert] sweep failed:', err.message));
-    // Santa parade reminders: the evening before, confirmed subscribers only.
-    require('./services/paradeReminders').runReminderSweep()
-      .catch(err => console.warn('[parade-remind] sweep failed:', err.message));
-    require('./services/newsletter').runConfirmNudge()
-      .catch(err => console.warn('[newsletter] nudge failed:', err.message));
+    // Go Now alerts, parade reminders, newsletter nudge, testimonial ask:
+    // run once, awaited below, never overlapping the next 15-min tick.
     // Testimonial ask: one email 7 days after a guide purchase. Sends only
     // with TESTIMONIAL_EMAILS=on (copy is DRAFT, see services/testimonialAsk.js).
-    require('./services/testimonialAsk').runAskSweep()
-      .catch(err => console.warn('[testimonial-ask] sweep failed:', err.message));
+    // NOTE: the purchase trigger died with paid checkout (2026-11-17) — this
+    // sweep now finds nothing to ask about. It needs a new trigger (e.g. 7
+    // days after a free guide download) if Andrew still wants the ask.
+    await Promise.allSettled([
+      require('./services/goAlerts').runAlertSweep(),
+      require('./services/paradeReminders').runReminderSweep(),
+      require('./services/newsletter').runConfirmNudge(),
+      require('./services/testimonialAsk').runAskSweep()
+    ]);
+    } catch (err) {
+      console.warn('[sweep] failed:', err.message);
+    } finally {
+      sweepRunning = false;
+    }
   };
   setTimeout(sweep, 60 * 1000).unref();
   setInterval(sweep, 15 * 60 * 1000).unref();

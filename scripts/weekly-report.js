@@ -1,7 +1,13 @@
 // scripts/weekly-report.js — the Monday numbers for the 30-day plan
-// (Thu Nov 5 to Fri Dec 4, 2026, the DayHop business case): did outside people come, did any of them try to
-// buy, did anyone pay, and is the list growing. Every line names its source
+// (Thu Nov 5 to Fri Dec 4, 2026, the DayHop business case): did outside people come, did any of them try a
+// guide, and is the list growing. Every line names its source
 // and window (CLAUDE.md rule 2).
+//
+// Since 2026-11-17 every DayHop product is free, so there is no checkout
+// and no paid sale to count anymore: the paid targets (guide checkouts 30,
+// paid sales 10 / $200, Pro subscribers 5 / $25/mo) are void, and the kill
+// signal and double-down rule can no longer fire as written. The case is
+// judged on visitors, newsletter subscribers and venue trials instead.
 //
 // Sources:
 //   - public.events: outside visitors by first-touch source (meta.utm), and
@@ -75,8 +81,7 @@ function trafficBlock(events, start, end) {
     crawlers: [...bots.entries()].sort((a, b) => b[1] - a[1]),
     people: owners.size,
     bySource: [...bySource.entries()].sort((a, b) => b[1] - a[1]),
-    guideCheckouts: count('guide_checkout_started'),
-    proCheckouts: count('upgrade_started'),
+    guideDownloads: count('guide_downloaded'),
     subscribes: count('newsletter_subscribe'),
     venueClicks: count('booking_click') + count('maps_click')
   };
@@ -148,9 +153,8 @@ async function main() {
   out.push(`- Venue clicks (booking_click + maps_click): ${cur.venueClicks} (previous: ${prev.venueClicks})`);
   out.push(`- Crawler page reads (crawler_view): ${cur.crawlers.length ? cur.crawlers.map(([b, n]) => `${b} ${n}`).join(', ') : 'none'}`);
   out.push('');
-  out.push(`## Checkout starts (public.events, last ${DAYS}d)`);
-  out.push(`- Guide checkouts started: ${cur.guideCheckouts} (previous: ${prev.guideCheckouts})`);
-  out.push(`- Pro checkouts started: ${cur.proCheckouts} (previous: ${prev.proCheckouts})`);
+  out.push(`## Guide downloads, free (public.events, last ${DAYS}d)`);
+  out.push(`- Guides downloaded: ${cur.guideDownloads} (previous: ${prev.guideDownloads})`);
   out.push('');
   out.push(`## Paid sales (Stripe charges API, paid and unrefunded, ${window})`);
   out.push(sales.note ? `- ${sales.note}` : `- ${sales.count} paid${sales.totals.length ? `: ${sales.totals.join(', ')}` : ''}`);
@@ -167,18 +171,22 @@ async function main() {
   out.push('');
   // The business case's Dec 4 targets (30 days, Nov 5 to Dec 4, 2026).
   // "Now" figures are this run's window, so they only line up with a
-  // 30-day target when run with --days 30. Pro subscribers, testimonials,
-  // venue trials, Googlebot weekly crawl and the Stay22 switch are read
-  // elsewhere (admin dashboard, Search Console, Render), not here.
+  // 30-day target when run with --days 30. Testimonials, venue trials,
+  // Googlebot weekly crawl and the Stay22 switch are read elsewhere
+  // (admin dashboard, Search Console, Render), not here.
+  //
+  // Paid targets are VOID since 2026-11-17 (everything is free): guide
+  // checkouts 30, paid sales 10 ($200), Pro subscribers 5 ($25/mo). The
+  // kill signal and double-down rule can no longer fire as written — they
+  // were defined on paid sales. The case is judged on the three targets
+  // below instead.
   const DUE = '2026-12-04';
   const daysLeft = Math.max(0, Math.ceil((Date.parse(`${DUE}T23:59:59-05:00`) - now) / 86400000));
   out.push(`## Business case targets, judged Fri Dec 4, 2026 (${daysLeft} days left; "now" is the last ${DAYS}d)`);
   out.push(`- Outside visitors: ${cur.people} now, target 500. Check bots first (docs/findings-log.md, 2026-11-05)`);
-  out.push(`- Guide checkouts started: ${cur.guideCheckouts} now, target 30`);
-  out.push(`- Paid guide sales: ${sales.note ? 'not read' : sales.count} now, target 10 ($200)`);
   out.push(`- Newsletter confirmed: ${subs.subscribed} now (all time), target 100`);
-  out.push('- Pro subscribers: target 5 ($25/mo). Testimonials: target 3. Venues on trial: target 3. Not read by this script');
-  out.push('- Kill signal: under 100 outside visitors and 0 paid sales on Dec 4. Double down: any one channel with 5+ paid sales');
+  out.push('- Venues on trial: target 3. Testimonials: target 3. Not read by this script');
+  out.push('- Kill signal (VOID): under 100 outside visitors and 0 paid sales on Dec 4. Double down (VOID): any one channel with 5+ paid sales. Both were defined on paid sales, which no longer exist.');
   console.log(out.join('\n'));
 }
 

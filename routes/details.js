@@ -17,10 +17,11 @@ const router = express.Router();
 const maps = require('../services/googleMaps');
 const grok = require('../services/grok');
 const dbClient = require('../services/db/client');
+const { BoundedCache } = require('../services/boundedCache');
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const CACHE_MAX_ENTRIES = 500;
-const cache = new Map();
+const CACHE_MAX_ENTRIES = 300;
+const cache = new BoundedCache({ maxEntries: CACHE_MAX_ENTRIES, maxBytes: 8 * 1024 * 1024, ttlMs: CACHE_TTL_MS });
 
 // Categories where Google's price_level (free/$/$$/$$$) is too coarse to
 // actually help someone decide — matches data/themes.js's 'food', 'patios',
@@ -80,8 +81,7 @@ router.post('/', async (req, res) => {
 
   const persisted = await readPersisted(key);
   if (persisted) {
-    if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value);
-    cache.set(key, persisted);
+    cache.set(key, persisted, { expires: persisted.at + CACHE_TTL_MS });
     return res.json(persisted.payload);
   }
 
@@ -111,7 +111,6 @@ router.post('/', async (req, res) => {
 
   const payload = { place, facts, priceDetail };
   if (place || facts || priceDetail) {
-    if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value);
     cache.set(key, { at: Date.now(), payload });
     persist(key, payload); // fire-and-forget
   }

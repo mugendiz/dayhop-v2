@@ -385,4 +385,97 @@ module.exports = [
 </ul>
 `
 }
+,
+{
+  slug: 'how-cold-country-people-learn-to-love-winter',
+  title: 'How Cold-Country People Learn to Love Winter',
+  description: 'Norway, Finland, Iceland, Greenland, and Siberia do not beat winter by toughness. They dress for it, schedule warmth, and go out anyway.',
+  hero_image_url: 'https://images.unsplash.com/photo-1476820865390-c52aeebb9891?auto=format&fit=crop&w=1400&q=70',
+  tags: ['winter', 'outdoors', 'cold countries', 'dayhop'],
+  author: 'DayHop',
+  published_at: '2026-12-29T12:00:00Z',
+  html: `
+<p>Let's get outside this winter. Not because winter is secretly summer. Because cold countries have already solved the part that stops most of us: the first five minutes.</p>
+<p>Here is the honest fact first. People from the coldest countries do not all call winter their favourite season. Norway research shows a more positive winter mindset farther north, and that mindset tracks with life satisfaction. It does not prove winter beats summer. In one Finnish survey, most people still picked summer. In Russia, many people say they like winter, which is not the same as ranking it first. Greenland is mixed, person by person, season by season.</p>
+<p>That honesty makes the lesson stronger. Cold-country people do not wait to love winter before they go out. They build a life where going out is normal, then winter gets easier to love.</p>
+<h2>Dress like it is equipment, not a costume</h2>
+<p>In Yakutsk, clothing is a system. In Finland, children play outside in weather that would cancel a Toronto recess. In Norway, the old line still works: there is no bad weather, only bad clothing. The point is not buying a heroic parka. The point is removing the daily negotiation. Jacket, hat, gloves, boots by the door. One jacket. Once a day.</p>
+<h2>Make the outing close, short, and repeatable</h2>
+<p>Norwegian friluftsliv sounds grand. In practice it is often a short walk near home. That is the steal for the GTA and for any US city reading this. Two minutes counts as the spark. Ten minutes is standard. Thirty minutes is a DayHop. Ninety minutes is the weekend hop. Five outing days out of seven wins the week.</p>
+<h2>Schedule the warmth after</h2>
+<p>Finland pairs cold air with sauna. Iceland pairs dark days with heated pools and hot pots. Russia has banya. The pattern is simple: cold effort, warm reward. Your version can be cocoa, soup, a bakery, a library, or a hot shower. Plan the warm finish before you leave. It turns the outing into a loop you want to repeat.</p>
+<h2>Go for daylight, not vitamin D promises</h2>
+<p>A Toronto winter walk is good for daylight, movement, scenery, and breaking up the indoor day. It is not a reliable vitamin D plan when the sun sits low. Northern places handle vitamin D with fish, fortified food, cod-liver oil, or supplements. Go outside for the light and the life. Get vitamin D from food or a supplement.</p>
+<h2>Steal the system this week</h2>
+<ul>
+<li>Stage the jacket where you cannot miss it.</li>
+<li>Pick three choices the night before. Morning you only has to pick one.</li>
+<li>Invite one person. A witness beats willpower.</li>
+<li>End warm on purpose.</li>
+</ul>
+<p>Read the snowstorm playbook next: <a href="/blog/snowstorm-is-coming-blanket-in-the-car">Snowstorm Is Coming</a>. Then plan today's outing on <a href="/">DayHop</a>. We outside. All winter.</p>
+`
+},
+{
+  slug: 'snowstorm-is-coming-blanket-in-the-car',
+  title: 'Snowstorm Is Coming: The Blanket-in-the-Car Checklist and the Soft-Snow Window After',
+  description: 'Before, during, and after a snowstorm: the blanket in the car, the full kit, tailpipe safety, and the first safe soft-snow window.',
+  hero_image_url: 'https://images.unsplash.com/photo-1418985991508-e47386d96a71?auto=format&fit=crop&w=1400&q=70',
+  tags: ['winter', 'snowstorm', 'safety', 'car kit'],
+  author: 'DayHop',
+  published_at: '2026-12-29T12:05:00Z',
+  html: `
+<p>A snowstorm is not a reason to fear winter. It is a reason to prepare before the sky starts giving orders.</p>
+<h2>Before: watch means prepare, warning means change plans</h2>
+<p>A watch means conditions are favourable. A warning means hazardous weather is happening or close. Use the watch to prepare. Use the warning to delay travel.</p>
+<p>Put the blanket in the car now, not when the forecast turns rude. Transport Canada and the National Weather Service point to the same kit: blankets, extra hat, gloves, socks and footwear, small shovel, sand or kitty litter or traction mats, ice scraper and snow brush, flashlight, snacks, water, phone charger or power bank, booster cables, warning triangles or flares, first aid kit, and meds you cannot skip.</p>
+<ul>
+<li>Fuel or charge up before the storm.</li>
+<li>Charge phones and the power bank.</li>
+<li>Tell someone your route and arrival time if travel cannot wait.</li>
+<li>Move the outing earlier, shorter, or closer to home.</li>
+</ul>
+<h2>During: stay put, stay visible, clear the tailpipe</h2>
+<p>The best snowstorm outing is usually no outing. Stay home if you can. If you are stranded and the vehicle is not in danger of being hit, stay with the vehicle. Wind-driven snow disorients people fast.</p>
+<p>Before running the engine for heat, clear snow from the tailpipe. A blocked exhaust can push carbon monoxide into the cabin. Run the engine in short intervals, crack a window for fresh air, turn on hazards or dome light when needed, and keep arms and legs moving. Avoid heavy shovelling, pushing, or walking deep snow in bitter cold. That strain can be deadly.</p>
+<h2>After: catch the soft snow window</h2>
+<p>The best time is first safe daylight after snowfall ends, once paths and roads are passable, before sun crust, refreeze, and foot traffic pack the snow down. Shaded and north-facing snow stays softer longer. That is your window for a photo walk, track reading, snow kitchen, sled run on an inspected hill, or a quiet park loop.</p>
+<p>Avoid plow berms, roof snow, ice dams, hidden ice under fresh snow, and all lake or river ice. Fresh snow can hide the hazard and make it look friendly.</p>
+<h2>Make it net positive</h2>
+<p>After the storm, check on a neighbour, clear a path for someone who cannot, build something ridiculous in the yard, then earn the warm finish. Winter gives the snow. You decide whether it becomes a burden only, or also a memory.</p>
+<p>Next: <a href="/blog/shovelling-without-wrecking-yourself">Shovelling Without Wrecking Yourself</a>. Plan the first safe outing on <a href="/">DayHop</a>. We outside. All winter.</p>
+`
+},
+{
+  slug: 'shovelling-without-wrecking-yourself',
+  title: 'Shovelling Without Wrecking Yourself',
+  description: 'Make the driveway the workout, then earn the outing. Push more than lift, small loads, intervals, music, and heart-risk stop signs.',
+  hero_image_url: 'https://images.unsplash.com/photo-1548777123-e216912df7d8?auto=format&fit=crop&w=1400&q=70',
+  tags: ['winter', 'shovelling', 'safety', 'exercise'],
+  author: 'DayHop',
+  published_at: '2026-12-29T12:10:00Z',
+  html: `
+<p>Stop signs first. Chest pain, shortness of breath, dizziness, nausea, or pain spreading to arm, jaw, or back means stop and get help. Call emergency services for chest pain. No driveway is worth a heart event.</p>
+<p>Shovelling can be exercise. It can also be a cold-weather stress test you did not sign up for. The difference is load, pace, technique, and pride. Leave pride inside.</p>
+<h2>Push more than lift</h2>
+<p>Push snow to the edge when you can. Lift only when you must, and keep loads small. A half shovel done twice beats a full shovel done once with your back.</p>
+<ul>
+<li>Feet about shoulder width.</li>
+<li>Bend knees and use legs.</li>
+<li>Keep the shovel close.</li>
+<li>Do not twist while holding snow. Turn your feet.</li>
+<li>Do not throw snow high or far.</li>
+<li>Switch sides before one side complains.</li>
+</ul>
+<h2>Use intervals, not heroics</h2>
+<p>Work five minutes, rest two. Put on music with a pace you can breathe to. Clear the car first, then the path, then the driveway. If snow is still falling, clear in passes so the final layer is light.</p>
+<p>Make it a game with rules. Driveway Olympics: best snowball target, cleanest edge, neighbour path cleared, snow angel route for the kids. Points for stopping on time. That rule keeps the game honest.</p>
+<h2>Dress to vent</h2>
+<p>Start slightly cool. Layers you can open beat one heavy coat that turns sweat into chill. Hat and gloves matter. Dry socks after matter more.</p>
+<h2>Earn the outing</h2>
+<p>When the path is safe, take the ten minute loop while the snow is still soft. Read tracks. Find the quiet street. Come back to cocoa, soup, or tea. The driveway was the workout. The walk is the reward.</p>
+<p>Pair this with <a href="/blog/snowstorm-is-coming-blanket-in-the-car">the blanket-in-the-car checklist</a> and <a href="/blog/how-cold-country-people-learn-to-love-winter">how cold-country people learn to love winter</a>. We outside. All winter.</p>
+`
+}
+
 ];

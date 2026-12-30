@@ -1,19 +1,21 @@
 // routes/personalGuides.js — DayHop V2
-// The personalized trip guide ($20, Ontario places only).
+// The personalized trip guide, free since 2026-11-17 (Ontario places only).
 //
 //   GET  /api/personal-guides/places            → Ontario place names for the picker
-//   POST /api/personal-guides/checkout          → { city, start, end, name? } → Stripe URL
-//   GET  /api/personal-guides/status?session_id → { state, token? } (starts the build if needed)
+//   POST /api/personal-guides/order             → { city, start, end, email, name? } → { order_id }
+//   GET  /api/personal-guides/status?order_id   → { state, token? } (starts the build if needed)
 //   GET  /api/personal-guides/download?t=       → the PDF (signed, one year)
 //
-// The build runs after payment (services/personalGuideFulfill.js); the
-// thank-you page polls /status, which also restarts a build a restart killed.
+// The build runs after the free order lands (services/personalGuideFulfill.js);
+// the thank-you page polls /status, which also restarts a build a restart killed.
+// POST /checkout is dormant (410): the guide is free now.
 
+const crypto = require('crypto');
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const { ONTARIO_PLACES } = require('../data/ontarioPlaces');
-const { validateOrder, PRICE_CENTS } = require('../services/personalGuide');
+const { validateOrder } = require('../services/personalGuide');
 const fulfillment = require('../services/personalGuideFulfill');
 const store = require('../services/personalGuideStore');
 const analytics = require('../services/analytics');
@@ -32,50 +34,55 @@ router.get('/places', (req, res) => {
   res.json({ places: ONTARIO_PLACES.map(p => p.name) });
 });
 
-router.post('/checkout', checkoutLimiter, async (req, res) => {
-  const stripe = getStripe();
-  if (!stripe) return res.status(503).json({ error: 'NOT_CONFIGURED', message: 'Purchases are not available right now.' });
+// ---------- free order ----------
+// Since 2026-11-17 the Personal Trip Guide is free: this mints a local
+// order id (free_ + 24 random chars) and starts the same background build
+// the paid checkout used to start. An email is still required: the guide
+// is delivered by email, and it is the only throttle left now that payment
+// is gone. Rate-limited like the old checkout — a free guide costs real
+// money per build (Grok + Maps), so drive-by scripts must not mint them.
+router.post('/order', checkoutLimiter, async (req, res) => {
   const v = validateOrder(req.body);
   if (!v.ok) return res.status(400).json({ error: v.error, message: v.message });
   const { order } = v;
-  try {
-    const origin = `${req.protocol}://${req.get('host')}`;
-    const ownerId = (req.user && req.user.id) ||
-      (typeof (req.body && req.body.owner_id) === 'string' ? req.body.owner_id.trim().slice(0, 80) : null);
-    const email = typeof (req.body && req.body.email) === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(req.body.email.trim())
-      ? req.body.email.trim() : null;
-    const session = await stripe.checkout.sessions.create({
-      mode: 'payment',
-      line_items: [{
-        quantity: 1,
-        price_data: {
-          currency: 'cad',
-          unit_amount: PRICE_CENTS,
-          product_data: {
-            name: `Your ${order.city} trip guide`,
-            description: `A personalized DayHop guide for ${order.city}, ${order.start}${order.end !== order.start ? ` to ${order.end}` : ''}. PDF by email within about 15 minutes.`
-          }
-        }
-      }],
-      client_reference_id: ownerId || undefined,
-      customer_email: (req.user && req.user.email) || email || undefined,
-      // guide:'personal' routes fulfillment (services/billing.js) and books
-      // the invoice to other_income like every guide sale.
-      metadata: fulfillment.metadataFor(order),
-      invoice_creation: { enabled: true, invoice_data: { metadata: { guide: 'personal' } } },
-      allow_promotion_codes: true,
-      success_url: `${origin}/guides/personal/thanks?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${origin}/guides/personal?purchase=cancelled`
-    });
-    analytics.recordEvent({ type: 'guide_checkout_started', ownerKey: ownerId || 'anon', meta: { guide: 'personal', city: order.city } });
-    res.json({ url: session.url });
-  } catch (err) {
-    console.error('[personal-guides] checkout failed:', err.message);
-    res.status(502).json({ error: 'CHECKOUT_FAILED', message: 'Could not start checkout. Please try again.' });
-  }
+  const email = typeof (req.body && req.body.email) === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(req.body.email.trim())
+    ? req.body.email.trim() : null;
+  if (!email) return res.status(400).json({ error: 'NEED_EMAIL', message: 'Add your email so the guide can be sent to you.' });
+  const orderId = 'free_' + crypto.randomBytes(18).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const session = { id: orderId, metadata: fulfillment.metadataFor(order), customer_email: email };
+  const ownerId = (req.user && req.user.id) ||
+    (typeof (req.body && req.body.owner_id) === 'string' ? req.body.owner_id.trim().slice(0, 80) : null);
+  analytics.recordEvent({ type: 'guide_downloaded', ownerKey: ownerId || 'anon', meta: { guide: 'personal', city: order.city, free: true } });
+  const status = await fulfillment.ensureBuild(session);
+  res.status(202).json({ order_id: orderId, state: status.state, city: order.city, email });
+});
+
+// The paid checkout is gone: the Personal Trip Guide is free since
+// 2026-11-17. This stays as a loud 410 so a stale client or an old link
+// fails visibly instead of opening a checkout that can never complete.
+router.post('/checkout', checkoutLimiter, (req, res) => {
+  return res.status(410).json({ error: 'GONE', message: 'DayHop guides are free now. Use POST /api/personal-guides/order instead.' });
 });
 
 router.get('/status', statusLimiter, async (req, res) => {
+  // Free orders (POST /order): the order id is the key. The status row
+  // carries the order and email, so a build a restart killed can be
+  // started again from the poll, same as the old paid flow.
+  const orderId = typeof req.query.order_id === 'string' ? req.query.order_id.trim() : '';
+  if (orderId) {
+    if (!/^free_[A-Za-z0-9_-]+$/.test(orderId)) return res.status(400).json({ error: 'BAD_ORDER' });
+    const prior = await store.getStatus(orderId).catch(() => null);
+    if (!prior || !prior.order) return res.status(404).json({ error: 'UNKNOWN_ORDER' });
+    const session = { id: orderId, metadata: fulfillment.metadataFor(prior.order), customer_email: prior.email || null };
+    const status = await fulfillment.ensureBuild(session);
+    return res.json({
+      state: status.state,
+      city: prior.order.city,
+      email: prior.email || null,
+      ...(status.state === 'ready' ? { token: fulfillment.signToken(orderId) } : {})
+    });
+  }
+  // Legacy paid sessions (checkouts from before 2026-11-17): unchanged.
   const stripe = getStripe();
   if (!stripe) return res.status(503).json({ error: 'NOT_CONFIGURED' });
   const sid = typeof req.query.session_id === 'string' ? req.query.session_id.trim() : '';

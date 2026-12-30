@@ -268,10 +268,17 @@ async function loadPixels(ref) {
   const file = path.join(CACHE_DIR, crypto.createHash('sha1').update(src + '|1200q72').digest('hex') + '.jpg');
   try { return fs.readFileSync(file); } catch (e) { /* not cached */ }
   try {
+    const MAX_SOURCE_BYTES = 8 * 1024 * 1024;
+    if (ref.local && fs.statSync(ref.local).size > MAX_SOURCE_BYTES) return null;
     const raw = ref.local
       ? fs.readFileSync(ref.local)
-      : (await axios.get(ref.url, { responseType: 'arraybuffer', timeout: 20000, headers: HEADERS })).data;
-    const jpg = await require('sharp')(Buffer.from(raw)).rotate().resize({ width: 1200, withoutEnlargement: true }).jpeg({ quality: 72, mozjpeg: true }).toBuffer();
+      : (await axios.get(ref.url, {
+          responseType: 'arraybuffer', timeout: 20000, headers: HEADERS,
+          maxContentLength: MAX_SOURCE_BYTES, maxBodyLength: MAX_SOURCE_BYTES
+        })).data;
+    if (Buffer.byteLength(raw) > MAX_SOURCE_BYTES) return null;
+    const jpg = await require('sharp')(Buffer.from(raw), { limitInputPixels: 25 * 1000 * 1000, failOn: 'warning' })
+      .rotate().resize({ width: 1200, withoutEnlargement: true }).jpeg({ quality: 72, mozjpeg: true }).toBuffer();
     fs.mkdirSync(CACHE_DIR, { recursive: true });
     fs.writeFileSync(file, jpg);
     return jpg;

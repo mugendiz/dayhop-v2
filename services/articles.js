@@ -18,8 +18,15 @@ const SEEDS = require('../data/blogArticles');
 const LIST_TTL_MS = 5 * 60 * 1000; // /blog is public + cacheable; 5 min is plenty
 let listCache = { data: null, at: 0 };
 
-// In-process fallback when Supabase is absent — keyed by slug.
+// In-process fallback when Supabase is absent — keyed by slug. Bounded to
+// the same 200 rows the DB list reads; webhook HTML can be ~100 KB each.
+const MEMORY_MAX = 200;
 const memory = new Map();
+function memorySet(article) {
+  memory.delete(article.slug);
+  memory.set(article.slug, article);
+  while (memory.size > MEMORY_MAX) memory.delete(memory.keys().next().value);
+}
 
 function normalize(a) {
   return {
@@ -105,7 +112,7 @@ async function upsertFromWebhook(payload) {
     slug: slugify(p.slug || title),
     title: String(title).slice(0, 300),
     description: String(p.description || p.meta_description || p.metaDescription || p.excerpt || '').slice(0, 500),
-    html: sanitizeHtml(html),
+    html: sanitizeHtml(String(html).slice(0, 512 * 1024)),
     hero_image_url: p.hero_image_url || p.heroImageUrl || p.image_url || p.image || p.cover_image || null,
     tags: Array.isArray(p.tags) ? p.tags.map(String).slice(0, 12) : [],
     author: p.author || 'DayHop',
@@ -130,7 +137,7 @@ async function upsertFromWebhook(payload) {
       console.warn('[articles] db upsert failed (holding in memory):', err.message);
     }
   }
-  if (!persisted) memory.set(article.slug, article);
+  if (!persisted) memorySet(article);
   listCache = { data: null, at: 0 }; // new content is visible immediately
   return { slug: article.slug, persisted };
 }

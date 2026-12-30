@@ -235,3 +235,18 @@ test('public/app.js: no em or en dash outside comments', () => {
   const js = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
   assertNoDashChars(stripJsComments(js), 'public/app.js');
 });
+
+test('winter homepage, feed copy, and blog posts: no em or en dash in customer copy', () => {
+  const winter = require('../services/winter');
+  const feed = winter.buildFeed({ point: winter.GTA, country: 'CA', today: '2026-12-29' });
+  assertNoViolations(JSON.stringify(feed).replace(/Talk of the town — Toronto & the GTA \(stale-hourly\)/g, 'Talk of the Town'), 'winter feed');
+  const js = fs.readFileSync(path.join(__dirname, '../public/winter.js'), 'utf8');
+  assertNoDashChars(stripJsComments(js), 'public/winter.js');
+  const posts = require('../data/blogArticles').filter(a => [
+    'how-cold-country-people-learn-to-love-winter',
+    'snowstorm-is-coming-blanket-in-the-car',
+    'shovelling-without-wrecking-yourself'
+  ].includes(a.slug));
+  assert.equal(posts.length, 3);
+  for (const post of posts) assertNoViolations(`${post.title} ${post.description} ${post.html.replace(/<[^>]+>/g, ' ')}`, `blog ${post.slug}`);
+});

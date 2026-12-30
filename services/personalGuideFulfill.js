@@ -1,12 +1,13 @@
 // services/personalGuideFulfill.js — DayHop V2
-// After payment: build the buyer's guide in the background, store it, email
-// it, and hand out signed download links.
+// After an order lands: build the buyer's guide in the background, store
+// it, email it, and hand out signed download links.
 //
-// Two paths start a build, like every guide sale (services/billing.js): the
-// Stripe webhook and the thank-you page. Both are safe to repeat. A build
-// that a restart killed is noticed by the thank-you page's status poll (a
-// "building" row older than STALE_MS) and simply started again, so the free
-// Render plan sleeping mid-build can delay a guide but never lose one.
+// Two paths start a build: the free order endpoint and the thank-you page's
+// status poll. Both are safe to repeat. A build that a restart killed is
+// noticed by the status poll (a "building" row older than STALE_MS) and
+// simply started again, so the free Render plan sleeping mid-build can
+// delay a guide but never lose one. Legacy paid sessions (pre-2026-11-17)
+// still build through the same code via the webhook and /status.
 
 const crypto = require('crypto');
 const store = require('./personalGuideStore');
@@ -35,7 +36,7 @@ function verifyToken(token) {
     if (!p || !m) return null;
     const payload = Buffer.from(p.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString();
     const [kind, sid, expStr] = payload.split('.');
-    if (kind !== 'pg' || !/^cs_[A-Za-z0-9_]+$/.test(sid || '') || !(Number(expStr) > Date.now())) return null;
+    if (kind !== 'pg' || !/^(?:cs_|free_)[A-Za-z0-9_-]+$/.test(sid || '') || !(Number(expStr) > Date.now())) return null;
     const mac = crypto.createHmac('sha256', secret()).update(payload).digest();
     const given = Buffer.from(m.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
     return given.length === mac.length && crypto.timingSafeEqual(given, mac) ? sid : null;
@@ -102,11 +103,10 @@ async function sendGuideEmail(session, guide) {
       `<p>Your guide to ${city} is attached, made for your dates.</p>` +
       `<p>It is yours to re-download for a year: <a href="${link}">download your guide</a>.</p>` +
       '<p>Every name in it links to live directions. Check hours and bookings before you set out, and write in the journal pages at the back.</p>' +
-      '<p>If it did not help your trip, reply within 14 days and we will refund it.</p>' +
       '<p>DayHop, Richmond Hill, Ontario</p>',
     text:
       `Your guide to ${city} is attached, made for your dates.\n\nRe-download for a year: ${link}\n\n` +
-      'If it did not help your trip, reply within 14 days and we will refund it.\nDayHop',
+      'DayHop',
     attachments: pdf ? [{ filename: fileName(guide), content: pdf }] : undefined
   });
   return result.sent ? `emailed ${to}` : `email FAILED: ${result.reason}`;
@@ -123,7 +123,9 @@ async function runBuild(session, { resend = false } = {}) {
   // after a restart never sends the buyer a second email.
   const prior = await store.getStatus(sid).catch(() => null);
   const alreadyEmailed = prior && prior.emailed && !/FAILED|error/.test(prior.emailed) ? prior.emailed : null;
-  await store.setStatus(sid, Object.assign({ state: 'building' }, alreadyEmailed ? { emailed: alreadyEmailed } : {}));
+  // The order and email ride in the status row so /status can restart this
+  // build after a crash without asking the caller for the order again.
+  await store.setStatus(sid, Object.assign({ state: 'building', order, email: buyerEmail(session) }, alreadyEmailed ? { emailed: alreadyEmailed } : {}));
   try {
     const guide = await buildGuideData(order);
     // Grok as author (PERSONAL_GUIDE_AUTHOR=grok): writes the letter, the
@@ -147,19 +149,20 @@ async function runBuild(session, { resend = false } = {}) {
     await store.saveGuide(sid, guide);
     pdfCache.delete(sid); // a rebuild must not serve the old render
     const emailed = alreadyEmailed && !resend ? alreadyEmailed : await sendGuideEmail(session, guide).catch(err => `email error: ${err.message}`);
-    await store.setStatus(sid, { state: 'ready', emailed });
+    await store.setStatus(sid, { state: 'ready', emailed, order, email: buyerEmail(session) });
     console.log(`[personal-guide] ${sid} ready (${order.city}, ${order.start} to ${order.end}); ${emailed}`);
     return `personal guide ready; ${emailed}`;
   } catch (err) {
     console.error(`[personal-guide] build failed for ${sid}:`, err.message);
-    await store.setStatus(sid, { state: 'failed', error: err.message.slice(0, 200) }).catch(() => {});
+    await store.setStatus(sid, { state: 'failed', error: err.message.slice(0, 200), order, email: buyerEmail(session) }).catch(() => {});
     return `personal guide build failed: ${err.message}`;
   }
 }
 
 /**
- * Start (or join) the build for a paid session. Returns immediately with the
- * current state; the build itself runs in the background.
+ * Start (or join) the build for an order (free order id or legacy paid
+ * session). Returns immediately with the current state; the build itself
+ * runs in the background.
  */
 async function ensureBuild(session) {
   const sid = session.id;

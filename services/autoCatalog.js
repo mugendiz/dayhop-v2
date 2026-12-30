@@ -27,6 +27,12 @@ const curatedCatalog = require('../data/curatedCatalog');
 
 // ---------- store ----------
 const entriesById = new Map(); // id -> catalog-shaped entry
+const ENTRIES_MAX = 2000; // same bound as DB hydration; long-lived process must not grow past it
+function rememberEntry(entry) {
+  entriesById.delete(entry.id);
+  rememberEntry(entry);
+  while (entriesById.size > ENTRIES_MAX) entriesById.delete(entriesById.keys().next().value);
+}
 
 function hasServiceKey() {
   return dbClient.status().service_key === true;
@@ -44,7 +50,7 @@ function loadFromDb() {
     .then(({ data, error }) => {
       if (error) throw error;
       for (const row of data || []) {
-        if (row.entry && row.entry.id) entriesById.set(row.entry.id, row.entry);
+        if (row.entry && row.entry.id) rememberEntry(row.entry);
       }
       if (data && data.length) console.log(`[auto-catalog] loaded ${data.length} published entr${data.length === 1 ? 'y' : 'ies'}`);
     })
@@ -58,7 +64,7 @@ function entries() {
 }
 
 async function persist(entry, verification) {
-  entriesById.set(entry.id, entry);
+  rememberEntry(entry);
   if (!hasServiceKey()) {
     console.warn(`[auto-catalog] "${entry.title}" added in memory only (no service key — lost on restart)`);
     return;

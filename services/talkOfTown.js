@@ -84,6 +84,14 @@ function hasServiceKey() {
   return dbClient.status().service_key === true;
 }
 
+function pruneRows(now = Date.now()) {
+  const cutoff = now - 45 * 24 * 3600 * 1000;
+  for (const [id, r] of rows) {
+    const at = Date.parse(r.created_at || 0);
+    if (Number.isFinite(at) && at < cutoff && !r.pinned) rows.delete(id);
+  }
+  while (rows.size > 2000) rows.delete(rows.keys().next().value);
+}
 let loadPromise = null;
 let persistenceDown = false; // table missing / DB unreachable: automatic runs pause
 function loadFromDb() {
@@ -95,6 +103,7 @@ function loadFromDb() {
     .then(({ data, error }) => {
       if (error) throw error;
       for (const r of data || []) if (r && r.id && r.entry) rows.set(r.id, r);
+      pruneRows();
       if (data && data.length) console.log(`[talk-of-town] loaded ${data.length} row${data.length === 1 ? '' : 's'}`);
     })
     .catch(err => {
@@ -106,6 +115,7 @@ function loadFromDb() {
 
 async function persistRows(list) {
   for (const r of list) rows.set(r.id, r);
+  pruneRows();
   if (!hasServiceKey() || !list.length) return;
   try {
     const { error } = await dbClient.getClient().from(TABLE)

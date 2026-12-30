@@ -73,6 +73,7 @@ function getClient() {
 // Used for the gated shortlist/adventure routes once auth is in play (Phase 3).
 const _userClients = new Map();            // accessToken -> { client, ts }
 const USER_CLIENT_TTL_MS = 60 * 60 * 1000; // evict after 1h to bound growth
+const USER_CLIENT_MAX = 200;
 
 function getUserClient(accessToken) {
   if (!isConfigured()) {
@@ -92,7 +93,9 @@ function getUserClient(accessToken) {
     auth: { persistSession: false, autoRefreshToken: false },
     global: { headers: { Authorization: `Bearer ${accessToken}` } }
   });
+  _userClients.delete(accessToken);
   _userClients.set(accessToken, { client, ts: now });
+  while (_userClients.size > USER_CLIENT_MAX) _userClients.delete(_userClients.keys().next().value);
   return client;
 }
 
