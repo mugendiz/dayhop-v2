@@ -40,7 +40,7 @@
     <h1 id="title">Thank you. Your guide is being built.</h1>
     <p class="sub" id="sub">This usually takes a few minutes. You can close this page: it will also arrive by email.</p>
     <ul class="steps" id="steps">
-      <li data-at="0">Payment received</li>
+      <li data-at="0">Order received</li>
       <li data-at="10">Reading the history of the place</li>
       <li data-at="30">Finding what is on during your dates</li>
       <li data-at="60">Mapping trails, bike routes and campgrounds</li>
@@ -53,7 +53,11 @@
     <p class="warn" id="warn" hidden></p>
   </main>
   <script>
-    const sid = new URLSearchParams(location.search).get('session_id');
+    // Free orders land here with ?order_id=; legacy paid checkouts used
+    // ?session_id=. Either way the poll below asks /status for this order.
+    const params = new URLSearchParams(location.search);
+    const oid = params.get('order_id');
+    const sid = oid || params.get('session_id');
     const t0 = Date.now();
     const steps = [...document.querySelectorAll('#steps li')];
     const warn = document.getElementById('warn');
@@ -72,7 +76,10 @@
     async function poll() {
       if (!sid) { warn.textContent = 'This link is missing its order number. Check your email for your guide, or write to admin@dayhop.quest.'; warn.hidden = false; return; }
       try {
-        const res = await fetch('/api/personal-guides/status?session_id=' + encodeURIComponent(sid));
+        const statusUrl = oid
+          ? '/api/personal-guides/status?order_id=' + encodeURIComponent(oid)
+          : '/api/personal-guides/status?session_id=' + encodeURIComponent(sid);
+        const res = await fetch(statusUrl);
         const d = await res.json().catch(() => ({}));
         if (d.state === 'ready' && d.token) {
           clearInterval(timer); paintSteps(true);
@@ -86,10 +93,6 @@
         }
         if (d.state === 'failed') {
           warn.textContent = 'Something went wrong building your guide. We have been told and will send it by email; if it has not arrived within the hour, write to admin@dayhop.quest.';
-          warn.hidden = false;
-        }
-        if (res.status === 402) {
-          warn.textContent = 'We are still waiting for the payment to confirm. This page will update on its own.';
           warn.hidden = false;
         } else if (d.state === 'building') {
           warn.hidden = true;

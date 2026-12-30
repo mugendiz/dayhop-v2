@@ -18,6 +18,7 @@ const express = require('express');
 const sharp = require('sharp');
 const goNow = require('../services/goNow');
 const { escapeHtml: esc, origin, recordView } = require('./blog');
+const { BoundedCache } = require('../services/boundedCache');
 
 const page = express.Router();
 const api = express.Router();
@@ -217,7 +218,7 @@ ${name}${subEl}${rowEls}${checked}
 </svg>`;
 }
 
-const cardCache = new Map();
+const cardCache = new BoundedCache({ maxEntries: 128, maxBytes: 8 * 1024 * 1024, ttlMs: 3600 * 1000 });
 api.get('/card/:id.png', async (req, res, next) => {
   try {
     const id = String(req.params.id);
@@ -231,7 +232,6 @@ api.get('/card/:id.png', async (req, res, next) => {
     let png = cardCache.get(key);
     if (!png) {
       png = await sharp(Buffer.from(cardSvg(p))).png({ compressionLevel: 9 }).toBuffer();
-      if (cardCache.size > 500) cardCache.clear();
       cardCache.set(key, png);
     }
     res.set('Content-Type', 'image/png');
@@ -240,4 +240,4 @@ api.get('/card/:id.png', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-module.exports = { page, api, cardSvg, html, SOURCE_LABEL };
+module.exports = { page, api, cardSvg, html, SOURCE_LABEL, _cardCacheStats: () => cardCache.stats() };

@@ -5353,37 +5353,15 @@
     post_plan: 'Keep the whole long weekend planned. Unlimited plans, saved history, weekend trips.'
   };
 
+  // DayHop Pro is free for everyone since 2026-11-17, so there is no
+  // upgrade to sell: every gate that used to open this modal is already
+  // off (the server reports Pro for everyone), and this stays a no-op so
+  // a stale call site can never show a checkout prompt. The modal markup
+  // stays in index.html because wireUpgradeModal() still attaches to its
+  // buttons; it simply never opens.
   function showUpgradeModal(context) {
-    // No billing configured → nothing to sell yet; fall back to a soft toast.
-    if (!state.billingConfigured) {
-      showToast('DayHop Pro is coming soon ✨');
-      return;
-    }
-    // First stage of the conversion funnel: which gate showed the modal.
-    track('upgrade_viewed', { source: context });
-    const ctx = document.getElementById('upgrade-context');
-    ctx.textContent = UPGRADE_CONTEXTS[context] || 'Unlock everything DayHop can do.';
-    const modal = document.getElementById('upgrade-panel');
-    // Free-column numbers come from the server's entitlements so the modal
-    // never contradicts the actual limits; static HTML values are fallbacks.
-    if (state.entitlements) {
-      modal.querySelectorAll('.compare-free[data-free]').forEach(el => {
-        const limit = state.entitlements[el.dataset.free];
-        if (limit != null) el.textContent = limit + (el.dataset.suffix || '');
-      });
-    }
-    // Echo the gate that opened the modal in the comparison table.
-    modal.querySelectorAll('.compare-row[data-context]').forEach(row =>
-      row.classList.toggle('compare-hit', row.dataset.context === context));
-    const cta = document.getElementById('upgrade-cta');
-    cta.textContent = state.price && state.price.amount != null
-      ? `Try Pro free for 7 days, then $${state.price.amount} ${state.price.currency}/${state.price.interval} ✨`
-      : 'Try Pro free for 7 days ✨';
-    modal.hidden = false;
-    requestAnimationFrame(() => modal.classList.add('modal--open'));
-    overlayNav.opened('upgrade-panel');
+    return;
   }
-
   function hideUpgradeModal() {
     const modal = document.getElementById('upgrade-panel');
     modal.classList.remove('modal--open');
@@ -5421,7 +5399,13 @@
     const end = membershipEndDate();
     const cancelling = Boolean(info.cancel_at_period_end);
 
-    if (cancelling) {
+    // DayHop Pro is free for everyone since 2026-11-17: no subscription,
+    // nothing to cancel, nothing to renew.
+    if (info.status === 'free') {
+      statusEl.textContent = 'DayHop Pro is free for everyone now. There is nothing to cancel and nothing to renew.';
+      cancelBtn.hidden = true;
+      resumeBtn.hidden = true;
+    } else if (cancelling) {
       statusEl.textContent = end
         ? `Pro stays active until ${end}, then won't renew. No further charges.`
         : `Pro stays active until the end of your current period, then won't renew.`;
@@ -5541,37 +5525,13 @@
     });
   }
 
+  // DayHop Pro is free for everyone since 2026-11-17: there is no checkout
+  // to start. This stays as a toast so a stale call site (for example a
+  // resumed "Go Pro" tap from before the change) tells the truth instead
+  // of opening a dead checkout.
   async function startUpgrade() {
-    if (!isLoggedIn()) {
-      // Remember the intent so sign-in resumes checkout instead of dropping
-      // the user back on the page to re-find the upgrade button.
-      state.pendingUpgrade = true;
-      showToast('Sign in first. We\'ll take you straight to checkout.', { duration: 4000 });
-      const authBtn = document.getElementById('auth-btn');
-      if (authBtn && !authBtn.hidden) authBtn.click();
-      return;
-    }
-    try {
-      const res = await fetch('/api/billing/checkout', {
-        method: 'POST',
-        headers: authHeaders({ 'Content-Type': 'application/json' }),
-        // Campaign attribution → Stripe metadata (which ad produced this
-        // paying customer). Empty body is fine — the server sanitizes.
-        body: JSON.stringify({
-          attrib: (window.dayhopAttrib && window.dayhopAttrib()) || undefined
-        })
-      });
-      const data = await res.json();
-      if (res.ok && data.url) {
-        window.location.href = data.url; // Stripe Checkout
-      } else {
-        showToast(data.message || 'Could not start checkout.', { duration: 4000 });
-      }
-    } catch (e) {
-      showToast('Could not start checkout. Please try again.', { duration: 4000 });
-    }
+    showToast('DayHop Pro is free for everyone now. You already have it.', { duration: 4000 });
   }
-
   // Coalesce concurrent refreshes — init() and the auth INITIAL event used
   // to double-fetch /api/billing/status on every signed-in page load.
   let proStatusInflight = null;

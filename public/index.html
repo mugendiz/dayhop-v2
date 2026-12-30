@@ -54,6 +54,7 @@
 </noscript>
 <link rel="stylesheet" href="/css/main.css">
 <link rel="stylesheet" href="/css/share-sheet.css">
+<link rel="stylesheet" href="/css/winter.css">
 </head>
 <body>
 
@@ -247,6 +248,44 @@
     </div>
 
     </div><!-- /.hero-columns -->
+
+    <section class="winter-home" id="winter-home" aria-labelledby="winter-title">
+      <p class="winter-kicker">Winter directive</p>
+      <h2 id="winter-title">Let's Get Outside This Winter</h2>
+      <p class="winter-sub">How cold-country people learn to love the season.</p>
+      <p class="winter-support">What the coldest countries can teach us about loving winter.</p>
+      <div class="winter-rule" aria-label="Winter rule">
+        <span>One jacket. Once a day.</span>
+        <span>Two minutes counts</span>
+        <span>Warm finish planned</span>
+        <span>We outside. All winter.</span>
+      </div>
+      <div class="winter-controls" aria-label="Winter outing length">
+        <button type="button" data-winter-duration="2" aria-pressed="false">2 min spark</button>
+        <button type="button" data-winter-duration="10" aria-pressed="true">10 min standard</button>
+        <button type="button" data-winter-duration="30" aria-pressed="false">30 min DayHop</button>
+        <button type="button" data-winter-duration="90" aria-pressed="false">90 min hop</button>
+        <button type="button" id="winter-location-btn">Use my location</button>
+        <form id="winter-place-form">
+          <label class="sr-only" for="winter-place-input">City, state, ZIP, or postal code</label>
+          <input id="winter-place-input" type="text" autocomplete="postal-code" placeholder="Buffalo, Chicago, 60601, Toronto, L4C">
+          <button type="submit">Show winter near there</button>
+        </form>
+      </div>
+      <p class="winter-note" id="winter-status" role="status" aria-live="polite">Loading winter picks. Location is optional and coarse. DayHop does not store precise coordinates.</p>
+      <div class="winter-banner" id="winter-banner" data-state="normal" aria-live="polite"></div>
+      <h3 class="winter-section-title">Talk of the Town in the feed</h3>
+      <p class="winter-note">This week's happenings, with expiry dates and a recheck stamp. Expired picks drop out.</p>
+      <div class="winter-grid" id="winter-talk-grid"></div>
+      <h3 class="winter-section-title">Today, anywhere</h3>
+      <div class="winter-grid" id="winter-mission-grid"></div>
+      <h3 class="winter-section-title">30 days of leaving once</h3>
+      <p class="winter-note">Five outing days out of seven wins the week. Miss a day, reset, go again. Then winter keeps going to spring.</p>
+      <div class="winter-grid" id="winter-blog-grid"></div>
+      <h3 class="winter-section-title">After day 30, through spring</h3>
+      <p class="winter-note">Tentative weekly coverage. Recheck the week you go.</p>
+      <div class="winter-grid" id="winter-post30"></div>
+    </section>
   </div>
 </header>
 
@@ -718,6 +757,7 @@
 <script src="/share-sheet.js" defer></script>
 <script src="/hero-carousel.js" defer></script>
 <script src="/app.js" defer></script>
+<script src="/winter.js" defer></script>
 <script src="/auth.js" defer></script>
 <!-- Motion stack: motion.js now injects Lenis + GSAP/ScrollTrigger itself,
      and only where they'd be used (motion not reduced, no Save-Data, a

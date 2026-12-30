@@ -13,6 +13,7 @@ const express = require('express');
 const dns = require('dns').promises;
 const net = require('net');
 const router = express.Router();
+const { BoundedCache } = require('../services/boundedCache');
 
 const MAX_SOURCE_BYTES = 8 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 8000;
@@ -22,16 +23,62 @@ const WIDTHS = new Set([240, 320, 360, 480, 640, 720, 960]);
 
 // In-process LRU on top of HTTP caching — repeat cards within one instance
 // lifetime skip the refetch entirely.
-const cache = new Map(); // key -> { bytes, type, at }
-const CACHE_MAX = 150;
-function cacheGet(k) {
-  const hit = cache.get(k);
-  if (hit) { cache.delete(k); cache.set(k, hit); } // LRU bump
-  return hit || null;
-}
+// Byte-bounded: 150 passthrough originals at the 8 MB source cap could
+// retain 1.2 GB. Resized WebP entries are small; large originals are served
+// but never cached.
+const CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const CACHE_MAX_ENTRY_BYTES = 1024 * 1024;
+const cache = new BoundedCache({
+  maxEntries: 150, maxBytes: CACHE_MAX_BYTES, ttlMs: 7 * 24 * 3600 * 1000,
+  sizeOf: v => v.bytes.length + 64
+});
+const cacheGet = k => cache.get(k) || null;
 function cachePut(k, v) {
-  cache.set(k, v);
-  if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+  if (v.bytes.length <= CACHE_MAX_ENTRY_BYTES) cache.set(k, v);
+}
+// One fetch+decode per key, and at most 4 decodes at once. Sharp's default
+// pixel limit (~268 MP) can expand a small compressed file to ~800 MB;
+// 25 MP is already far beyond any card photo.
+const MAX_INPUT_PIXELS = 25 * 1000 * 1000;
+const MAX_CONCURRENT = 4;
+const MAX_QUEUED = 24;
+const inflight = new Map();
+let active = 0;
+const waiters = [];
+async function withDecodeSlot(fn) {
+  if (active >= MAX_CONCURRENT) {
+    if (waiters.length >= MAX_QUEUED) {
+      const err = new Error('image queue full'); err.code = 'IMG_BUSY'; throw err;
+    }
+    await new Promise(resolve => waiters.push(resolve));
+  }
+  active++;
+  try { return await fn(); } finally {
+    active--;
+    const next = waiters.shift();
+    if (next) next();
+  }
+}
+async function readCapped(upstream) {
+  if (!upstream.body || typeof upstream.body.getReader !== 'function') {
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    if (buf.length > MAX_SOURCE_BYTES) throw Object.assign(new Error('too large'), { code: 'SOURCE_TOO_LARGE' });
+    return buf;
+  }
+  const reader = upstream.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > MAX_SOURCE_BYTES) {
+      await reader.cancel().catch(() => {});
+      throw Object.assign(new Error('too large'), { code: 'SOURCE_TOO_LARGE' });
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks, total);
 }
 
 function privateIp(ip) {
@@ -79,41 +126,50 @@ router.get('/', async (req, res) => {
   }
 
   try {
-    const upstream = await fetch(url, {
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      redirect: 'follow',
-      headers: { 'User-Agent': 'DayHopImageProxy/1.0 (+https://dayhop.quest)' }
-    });
-    if (!upstream.ok) return res.status(502).json({ error: 'UPSTREAM_' + upstream.status });
-    const type = upstream.headers.get('content-type') || '';
-    if (!type.startsWith('image/')) return res.status(415).json({ error: 'NOT_AN_IMAGE' });
-    const len = Number(upstream.headers.get('content-length') || 0);
-    if (len > MAX_SOURCE_BYTES) return res.status(413).json({ error: 'SOURCE_TOO_LARGE' });
-    const buf = Buffer.from(await upstream.arrayBuffer());
-    if (buf.length > MAX_SOURCE_BYTES) return res.status(413).json({ error: 'SOURCE_TOO_LARGE' });
-
-    let out, outType;
-    try {
-      const sharp = require('sharp');
-      out = await sharp(buf, { animated: false })
-        .resize({ width: w, withoutEnlargement: true })
-        .webp({ quality: 72 })
-        .toBuffer();
-      outType = 'image/webp';
-    } catch (err) {
-      // sharp missing or unsupported format — pass the original through
-      // (still capped + verified image/*), so cards never lose their photo.
-      out = buf;
-      outType = type;
+    let job = inflight.get(key);
+    if (!job) {
+      job = withDecodeSlot(async () => {
+        const upstream = await fetch(url, {
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+          redirect: 'follow',
+          headers: { 'User-Agent': 'DayHopImageProxy/1.0 (+https://dayhop.quest)' }
+        });
+        if (!upstream.ok) throw Object.assign(new Error('upstream'), { status: 502, code: 'UPSTREAM_' + upstream.status });
+        const type = upstream.headers.get('content-type') || '';
+        if (!type.startsWith('image/')) throw Object.assign(new Error('not image'), { status: 415, code: 'NOT_AN_IMAGE' });
+        const len = Number(upstream.headers.get('content-length') || 0);
+        if (len > MAX_SOURCE_BYTES) throw Object.assign(new Error('too large'), { status: 413, code: 'SOURCE_TOO_LARGE' });
+        const buf = await readCapped(upstream);
+        let out, outType;
+        try {
+          const sharp = require('sharp');
+          out = await sharp(buf, { animated: false, limitInputPixels: MAX_INPUT_PIXELS, failOn: 'warning' })
+            .resize({ width: w, withoutEnlargement: true })
+            .webp({ quality: 72 })
+            .toBuffer();
+          outType = 'image/webp';
+        } catch (err) {
+          out = buf;
+          outType = type;
+        }
+        const entry = { bytes: out, type: outType, at: Date.now() };
+        cachePut(key, entry);
+        return entry;
+      }).finally(() => inflight.delete(key));
+      inflight.set(key, job);
     }
-
-    cachePut(key, { bytes: out, type: outType, at: Date.now() });
-    res.setHeader('Content-Type', outType);
+    const entry = await job;
+    res.setHeader('Content-Type', entry.type);
     res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
-    res.end(out);
+    res.end(entry.bytes);
   } catch (err) {
+    if (err.code === 'IMG_BUSY') return res.status(503).json({ error: 'IMG_BUSY' });
+    if (err.status) return res.status(err.status).json({ error: err.code });
+    if (err.code === 'SOURCE_TOO_LARGE') return res.status(413).json({ error: err.code });
     res.status(504).json({ error: 'FETCH_FAILED' });
   }
 });
 
 module.exports = router;
+module.exports._cacheStats = () => cache.stats();
+module.exports._limits = { CACHE_MAX_BYTES, CACHE_MAX_ENTRY_BYTES, MAX_INPUT_PIXELS, MAX_CONCURRENT };

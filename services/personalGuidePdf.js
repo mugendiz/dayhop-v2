@@ -69,12 +69,14 @@ async function prefetchPhotos(g) {
   const out = { byTitle: new Map(), scenes: [] };
   if (!g.photos) return out;
   const { loadPixels } = require('./placePhotos');
+  // Cap retained photo buffers; 70 full jobs could pin tens of MB before
+  // pdfkit starts. Scenes first (cover/fills), then place photos.
   const jobs = [
-    ...Object.entries(g.photos.byTitle || {}).map(([title, ref]) => ({ title, ref })),
-    ...(g.photos.scenes || []).map(ref => ({ scene: true, title: ref.subject, ref }))
-  ];
+    ...(g.photos.scenes || []).map(ref => ({ scene: true, title: ref.subject, ref })),
+    ...Object.entries(g.photos.byTitle || {}).map(([title, ref]) => ({ title, ref }))
+  ].slice(0, 48);
   let next = 0;
-  await Promise.all(Array.from({ length: 6 }, async () => {
+  await Promise.all(Array.from({ length: 3 }, async () => {
     while (next < jobs.length) {
       const j = jobs[next++];
       const buf = await loadPixels(j.ref);

@@ -39,7 +39,9 @@ async function get(key) {
 module.exports = {
   saveGuide: (sid, guide) => put(guideKey(sid), guide),
   getGuide: sid => get(guideKey(sid)),
-  // { state: 'building' | 'ready' | 'failed', at, error?, emailed? }
+  // { state: 'building' | 'ready' | 'failed', at, error?, emailed?, order?, email? }
+  // order + email ride along so /status can restart a build after a crash
+  // without the caller re-sending the order.
   setStatus: (sid, status) => put(statusKey(sid), Object.assign({ at: new Date().toISOString() }, status)),
   getStatus: sid => get(statusKey(sid)),
   _mem: mem

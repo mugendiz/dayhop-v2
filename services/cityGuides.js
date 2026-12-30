@@ -1,17 +1,17 @@
 // services/cityGuides.js — DayHop V2
-// Paid city nature guides ($20 PDF): the registry, on-demand pdfkit builds,
-// signed download tokens, Stripe checkout creation, and purchase fulfillment
-// (email with the PDF attached + a re-download link).
+// City nature guides (PDF): the registry, on-demand pdfkit builds,
+// signed download tokens, and free fulfillment (email with the PDF
+// attached + a re-download link).
+//
+// Since 2026-11-17 the guides are free: checkout is gone, and the free
+// endpoint in routes/cityGuides.js mints the same signed download token
+// the paid flow used to. PRICE_CENTS stays defined (as 0) so the list
+// shape and the bundle math keep working without a rewrite.
 //
 // PDFs render from authored data in data/cityGuides/ — never from the live
-// feed or autopilot catalog — so a paid product can't silently pick up an
+// feed or autopilot catalog — so a product can't silently pick up an
 // unreviewed row. Guides marked status:'coming_soon' are listed but not
-// sellable (US titles ship only after manual verification).
-//
-// Money flow: checkout is mode:'payment' with invoice_creation enabled, so
-// the existing invoice.paid webhook path books the sale into the ledger
-// (billing.js routes guide invoices to 'other_income' via invoice metadata).
-// Fulfillment itself rides checkout.session.completed.
+// downloadable (US titles ship only after manual verification).
 
 const crypto = require('crypto');
 const PDFDocument = require('pdfkit');
@@ -19,18 +19,19 @@ const { GUIDES } = require('../data/cityGuides');
 const email = require('./email');
 const analytics = require('./analytics');
 
-const PRICE_CENTS = 2000;
+const PRICE_CENTS = 0; // Free since 2026-11-17 (was 2000). Kept so list() and
+// the bundle math keep their shape; the checkout that read it is gone.
 const CURRENCY = 'cad';
 const TOKEN_DAYS = 30;
 
-// The anchor product: every live guide in one purchase, priced so a single
-// $20 guide reads as the sampler. Sold through the same checkout/fulfill
-// path under this pseudo-slug.
+// The anchor product: every live guide in one download, listed first so a
+// single guide reads as the sampler. Served through the same free
+// download path under this pseudo-slug.
 const BUNDLE = {
   slug: 'ontario-collection',
   title: 'The Complete Ontario Collection',
   subtitle: 'All six guides — every trail, lookout, waterway, and fishing spot we\'ve field-checked, in one library.',
-  price_cents: 5900
+  price_cents: 0 // Free since 2026-11-17 (was 5900).
 };
 
 // Brand palette (mirrors playbookPdf.js / the web shell).
@@ -178,7 +179,12 @@ function verifyToken(token) {
 
 const path = require('path');
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
-const pdfCache = new Map(); // slug -> { buffer, at }
+const { BoundedCache } = require('./boundedCache');
+const pdfCache = new BoundedCache({
+  maxEntries: 12, maxBytes: 32 * 1024 * 1024, ttlMs: CACHE_TTL_MS,
+  sizeOf: v => v.buffer.length + 64
+}); // slug -> { buffer, at }
+const pdfInFlight = new Map();
 
 const FONT_DIR = path.join(__dirname, '..', 'assets', 'fonts');
 
@@ -2319,10 +2325,14 @@ async function getPdf(slug) {
   if (!guide || guide.status !== 'live') return null;
   const hit = pdfCache.get(slug);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.buffer;
-  const buffer = await buildGuidePdf(guide);
-  pdfCache.set(slug, { buffer, at: Date.now() });
-  console.log(`[city-guides] built ${slug}: ${(buffer.length / 1024).toFixed(0)} KB`);
-  return buffer;
+  if (pdfInFlight.has(slug)) return pdfInFlight.get(slug);
+  const job = buildGuidePdf(guide).then(buffer => {
+    pdfCache.set(slug, { buffer, at: Date.now() });
+    console.log(`[city-guides] built ${slug}: ${(buffer.length / 1024).toFixed(0)} KB`);
+    return buffer;
+  }).finally(() => pdfInFlight.delete(slug));
+  pdfInFlight.set(slug, job);
+  return job;
 }
 
 // ---------- free sampler ----------
@@ -2331,6 +2341,7 @@ async function getPdf(slug) {
 // email beside the Playbook) and explicitly licensed to share.
 
 let samplerCache = null; // { buffer, at }
+let samplerInFlight = null;
 
 function buildSamplerPdf() {
   return new Promise((resolve, reject) => {
@@ -2401,6 +2412,8 @@ function buildSamplerPdf() {
 
 async function getSamplerPdf() {
   if (samplerCache && Date.now() - samplerCache.at < CACHE_TTL_MS) return samplerCache.buffer;
+  if (samplerInFlight) return samplerInFlight;
+  samplerInFlight = (async () => {
   try {
     const buffer = await buildSamplerPdf();
     samplerCache = { buffer, at: Date.now() };
@@ -2410,12 +2423,17 @@ async function getSamplerPdf() {
     console.warn('[city-guides] sampler build failed:', err.message);
     return null;
   }
+  })().finally(() => { samplerInFlight = null; });
+  return samplerInFlight;
 }
 
 // ---------- fulfillment ----------
-// Called from the Stripe webhook on checkout.session.completed (mode:
-// 'payment' + metadata.guide). Never throws — Stripe must get its 2xx; a
-// failed email can be recovered from the claim endpoint or a manual resend.
+// fulfillPurchase used to run from the Stripe webhook on
+// checkout.session.completed. Since 2026-11-17 the guides are free and no
+// new checkout sessions exist, so the webhook path only ever fires for a
+// legacy Stripe event. The live path is emailGuide() below, called by the
+// free endpoint: same email, same attachments, zero amount. Never throws —
+// a failed email can be recovered from the download link.
 
 async function fulfillPurchase(session) {
   const slug = session.metadata && session.metadata.guide;
@@ -2501,10 +2519,19 @@ async function fulfillPurchase(session) {
   }
 }
 
+// Email a guide (or the whole collection) to an address, with the PDF
+// attached and a re-download link. The free endpoint calls this; it reuses
+// fulfillPurchase with a zero-amount session so the email copy and the
+// attachments stay identical to the old paid flow. The analytics event it
+// records carries amount 0 and free:true.
+async function emailGuide(slug, to) {
+  return fulfillPurchase({ metadata: { guide: slug }, customer_email: to, amount_total: 0 });
+}
+
 module.exports = {
   GUIDES, BUNDLE, PRICE_CENTS, CURRENCY,
   list, bySlug, matchCity, contentsOf,
   signToken, verifyToken,
-  getPdf, getSamplerPdf, fulfillPurchase,
+  getPdf, getSamplerPdf, fulfillPurchase, emailGuide,
   registerFonts, signingSecret
 };

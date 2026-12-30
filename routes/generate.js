@@ -17,6 +17,7 @@ const {
 const { formatRange } = require('../services/spotlight');
 const { enrichIdeaImages } = require('../services/ideaPhotos');
 const { describeConstraints } = require('../services/constraints');
+const { BoundedCache } = require('../services/boundedCache');
 
 // One "near me" radius for every source when the user shares a location.
 const NEAR_ME_KM = 60;
@@ -42,8 +43,8 @@ function guestIdFor(req) {
 // get pinned for 15 minutes). Cache hits are served before the free-tier
 // gate and don't record prompt_generated: no Grok spend, no quota burn.
 const GEN_CACHE_TTL_MS = 15 * 60 * 1000;
-const GEN_CACHE_MAX = 100;
-const genCache = new Map(); // key -> { at, payload }
+const GEN_CACHE_MAX = 60;
+const genCache = new BoundedCache({ maxEntries: GEN_CACHE_MAX, maxBytes: 8 * 1024 * 1024, ttlMs: GEN_CACHE_TTL_MS });
 
 // ---------- Two-phase generate ----------
 // The ranked candidate pool is fully card-shaped BEFORE Grok runs — so a
@@ -171,7 +172,6 @@ router.post('/', async (req, res) => {
     });
     const cachePayload = (payload, degraded) => {
       if (usedGrounding && !degraded && payload.ideas.length) {
-        if (genCache.size >= GEN_CACHE_MAX) genCache.delete(genCache.keys().next().value);
         genCache.set(cacheKey, { at: Date.now(), payload });
       }
     };

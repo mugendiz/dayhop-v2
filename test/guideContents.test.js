@@ -40,7 +40,11 @@ test('guide contents: the collection anchor is the real one-at-a-time total', ()
   const b = cityGuides.list().find(r => r.type === 'bundle');
   assert.equal(b.includes, live.length);
   assert.equal(b.separate_price, live.length * cityGuides.PRICE_CENTS / 100);
-  assert.ok(b.separate_price > b.price, 'the collection must cost less than its guides bought singly');
+  // Since 2026-11-17 the guides are free: the collection and every single
+  // guide cost 0, so there is no "less than" anchor anymore. The anchor
+  // that still matters is the contents total.
+  assert.equal(b.price, 0, 'the collection is free now');
+  assert.equal(b.separate_price, 0, 'every guide is free now');
   const each = live.map(cityGuides.contentsOf);
   assert.equal(b.contents.places, each.reduce((n, c) => n + c.places, 0));
   assert.equal(b.contents.pages, each.reduce((n, c) => n + c.pages, 0));

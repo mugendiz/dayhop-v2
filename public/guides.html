@@ -194,20 +194,6 @@
     <path d="M-10 50 Q 68 41, 135 50 T 272 48 T 409 52 T 546 47 T 683 51 T 950 49" fill="none" stroke="#E1502F" stroke-width="1.6"/>
   </svg>
   <main>
-    <div class="lday-strip" id="fall75-strip" hidden></div>
-    <script>
-      // The offer and its deadline come from /api/config (services/promo.js).
-      // This page used to carry its own copy of the date, and for six days in
-      // September it advertised $5 while checkout still billed $20.
-      fetch('/api/config').then(function (r) { return r.json(); }).then(function (cfg) {
-        var p = cfg && cfg.promo;
-        var el = document.getElementById('fall75-strip');
-        if (!el || !p || !p.active) return;
-        el.innerHTML = '🍁 <b>' + p.percentOff + '% off until ' + p.label + '.</b> Code <b>' + p.code +
-          '</b> at checkout takes any guide to $5, and the six-guide collection to $14.75. Every future edition is free, forever.';
-        el.hidden = false;
-      }).catch(function () { /* no strip beats a wrong strip */ });
-    </script>
     <span class="kicker">DayHop · Field Guides</span>
     <h1>City Guides</h1>
     <p class="lede">Field-checked nature guides for Ontario cities: trails with distances and surfaces, the lookouts, waterways, legal fishing spots, and the parking, washroom, and footing notes on every single entry that decide whether a day actually works.</p>
@@ -241,7 +227,7 @@
     <a class="personal" href="/guides/personal">
       <span class="personal-k">New · any Ontario place, your dates</span>
       <strong>Going somewhere else? Get a guide made for your trip.</strong>
-      <span>History, what is on while you are there, must-sees, trails, bike routes, campgrounds and RV sites, and a plan for each day. $20, by email. <u>Build yours</u></span>
+      <span>History, what is on while you are there, must-sees, trails, bike routes, campgrounds and RV sites, and a plan for each day. Free. <u>Build yours</u></span>
     </a>
 
     <div class="banner" id="banner" role="status"></div>
@@ -252,7 +238,7 @@
     </div>
 
     <div class="sampler">
-      <h3>Try before you buy: the free Ontario Sampler 📖</h3>
+      <h3>Try the free Ontario Sampler 📖</h3>
       <p>One favourite from each guide, at full quality, free to share. It arrives with the Thursday weekend brief (one email a week, one-click unsubscribe).</p>
       <form id="sampler-form" novalidate>
         <input type="email" required autocomplete="email" placeholder="you@example.com" aria-label="Email address">
@@ -263,11 +249,11 @@
 
     <div class="faq">
       <h3>How does delivery work?</h3>
-      <p>Checkout takes a minute (card, Apple&nbsp;Pay or Google&nbsp;Pay via Stripe). Your PDF downloads immediately on the confirmation page and lands in your inbox with a re-download link that also serves any refreshed edition.</p>
+      <p>Tap a guide and the PDF downloads right away. Add your email if you want a copy in your inbox too, with a re-download link that also serves any refreshed edition.</p>
       <h3>Are these AI-generated lists?</h3>
       <p>No. Each guide is authored and hand-checked around stable, verifiable places, and every entry links to Google Maps as the live source for hours and closures. If something changed on the ground, tell us at admin@dayhop.quest, and the next edition fixes it.</p>
       <h3>What if a guide disappoints?</h3>
-      <p>Write us within 14 days and we'll make it right. We'd rather refund a purchase than keep an unhappy reader.</p>
+      <p>Write us at admin@dayhop.quest and we will make it right. Tell us what missed and the next edition fixes it.</p>
     </div>
   </main>
   <footer>DayHop · Richmond Hill, Ontario, Canada · <a href="/places">Places</a> · <a href="/blog">Stories</a> · <a href="/privacy.html">Privacy</a> · <a href="/terms.html">Terms</a> · admin@dayhop.quest</footer>
@@ -284,8 +270,8 @@
       </div>
       <div class="modal-foot">
         <div id="preview-proof"></div>
-        <button class="buy" id="preview-continue" type="button">Continue to checkout</button>
-        <p class="fine">Secure checkout by Stripe · instant PDF by email · free updated editions · 14-day make-it-right guarantee</p>
+        <button class="buy" id="preview-continue" type="button">Get the guide free</button>
+        <p class="fine">Free · instant PDF download · free updated editions</p>
       </div>
     </div>
   </div>
@@ -358,8 +344,8 @@
       previewSlug = g.slug;
       previewDialog.setAttribute('aria-label', g.title + ', look inside preview');
       continueBtn.disabled = false;
-      continueBtn.textContent = 'Continue to checkout';
-      // The modal's fine print already carries the guarantee, so only a real
+      continueBtn.textContent = 'Get the guide free';
+      // The modal's fine print already says free, so only a real
       // reader quote earns space above this button.
       document.getElementById('preview-proof').innerHTML = quotes.length ? proofFor(g.slug) : '';
       const base = '/img/guide-previews/' + g.slug;
@@ -398,66 +384,69 @@
 
     async function buy(slug, btn) {
       const label = btn.textContent;
-      // Email-first checkout (2026-10-19): guests type their email here
-      // BEFORE Stripe, so an abandoned checkout is recoverable. Signed-in
-      // buyers skip this entirely (the server already has their email) —
-      // the NEED_EMAIL round-trip only fires when the server truly lacks one.
-      const postCheckout = (email) => fetch('/api/cityguides/checkout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(Object.assign({ slug, owner_id: ownerId() }, email ? { email } : {}))
-      });
-      btn.disabled = true; btn.textContent = 'Opening checkout…';
+      // Free since 2026-11-17: one POST mints the download token, no
+      // checkout. A single guide downloads at once; the bundle shows its
+      // six links in the banner. Email is optional and offered after the
+      // download starts, never before it.
+      btn.disabled = true; btn.textContent = 'Getting your guide\u2026';
       try {
-        let res = await postCheckout();
-        let data = await res.json().catch(() => ({}));
-        if (res.status === 400 && data && data.error === 'NEED_EMAIL') {
-          btn.disabled = false; btn.textContent = label;
-          const email = await promptBuyerEmail(btn);
-          if (!email) return;
-          btn.disabled = true; btn.textContent = 'Opening checkout…';
-          res = await postCheckout(email);
-          data = await res.json().catch(() => ({}));
+        const res = await fetch('/api/cityguides/free', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Object.assign({ slug, owner_id: ownerId() }))
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error((data && data.message) || 'download failed');
+        if (data.bundle && Array.isArray(data.tokens)) {
+          banner.className = 'banner banner--ok';
+          banner.innerHTML = 'Your collection is ready. Tap a guide to download it.<br>' +
+            data.tokens.map(t =>
+              '<a href="/api/cityguides/download?t=' + encodeURIComponent(t.token) + '">' + esc(t.title) + '</a>'
+            ).join(' \u00b7 ') +
+            '<br><span class="email-copy">Want copies by email? <input type="email" placeholder="you@example.com" aria-label="Email for your guide copies"> <button type="button">Send me copies</button></span>';
+          wireEmailCopy(slug);
+          banner.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } else if (data.token) {
+          banner.className = 'banner banner--ok';
+          banner.innerHTML = 'Your guide is downloading. ' +
+            '<a href="/api/cityguides/download?t=' + encodeURIComponent(data.token) + '">Download again</a> ' +
+            '<span class="email-copy">Want a copy by email? <input type="email" placeholder="you@example.com" aria-label="Email for your guide copy"> <button type="button">Send me a copy</button></span>';
+          wireEmailCopy(slug);
+          window.location.href = '/api/cityguides/download?t=' + encodeURIComponent(data.token);
+        } else {
+          throw new Error('download failed');
         }
-        if (data && data.url) { window.location.href = data.url; return; }
-        throw new Error((data && data.message) || 'checkout failed');
       } catch (err) {
-        btn.disabled = false; btn.textContent = label;
         banner.className = 'banner banner--sad';
-        banner.textContent = 'Could not start checkout. Please try again in a moment.';
+        banner.textContent = 'Could not get your guide. Please try again in a moment.';
       }
+      btn.disabled = false; btn.textContent = label;
     }
 
-    // Inline email step: no popup (blocked), no modal (annoying). Resolves
-    // with the typed email, or null when dismissed.
-    function promptBuyerEmail(btn) {
-      return new Promise((resolve) => {
-        if (btn.parentNode.querySelector('.dh-email-step')) { resolve(null); return; }
-        const wrap = document.createElement('div');
-        wrap.className = 'dh-email-step';
-        wrap.style.cssText = 'margin-top:8px;display:flex;gap:8px;';
-        const input = document.createElement('input');
-        input.type = 'email';
-        input.placeholder = 'Email for your guide';
-        input.setAttribute('aria-label', 'Email for your guide');
-        input.style.cssText = 'flex:1;min-width:0;padding:10px;border:1.5px solid #1c2420;border-radius:10px;font-size:1rem;';
-        const go = document.createElement('button');
-        go.type = 'button';
-        go.textContent = 'Continue';
-        go.style.cssText = 'padding:10px 14px;border-radius:10px;border:0;background:#e0654a;color:#fff;font-weight:700;cursor:pointer;white-space:nowrap;';
-        wrap.appendChild(input); wrap.appendChild(go);
-        const done = (val) => { wrap.remove(); resolve(val); };
-        go.addEventListener('click', () => {
-          const v = input.value.trim();
-          if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) { input.focus(); input.style.borderColor = '#c0392b'; return; }
-          done(v);
-        });
-        input.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter') go.click();
-          if (e.key === 'Escape') done(null);
-        });
-        btn.insertAdjacentElement('afterend', wrap);
-        input.focus();
+    // After a free download, offer an emailed copy: one more POST to /free
+    // with the address. The download itself never waits on email.
+    function wireEmailCopy(slug) {
+      const wrap = banner.querySelector('.email-copy');
+      if (!wrap) return;
+      const input = wrap.querySelector('input');
+      const btn = wrap.querySelector('button');
+      btn.addEventListener('click', async () => {
+        const email = (input.value || '').trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { input.focus(); input.style.borderColor = '#c0392b'; return; }
+        btn.disabled = true; btn.textContent = 'Sending\u2026';
+        try {
+          const res = await fetch('/api/cityguides/free', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ slug, email, owner_id: ownerId() })
+          });
+          const data = await res.json().catch(() => ({}));
+          wrap.innerHTML = res.ok && data.emailed
+            ? 'Copy sent to ' + esc(email) + '.'
+            : 'Could not send just now. Your download link above still works.';
+        } catch (e) {
+          wrap.textContent = 'Could not send just now. Your download link above still works.';
+        }
       });
     }
 
@@ -481,13 +470,13 @@
     }
 
     // A real reader quote for this guide (or any, failing that). With none
-    // on file, the 14-day guarantee is the honest thing to put by the button.
+    // on file, the free line is the honest thing to put by the button.
     function proofFor(slug) {
       const q = quotes.find(t => t.guide === slug) || quotes[0];
       if (q) {
         return '<blockquote class="quote">“' + esc(q.quote) + '”<cite>' + esc(q.name) + (q.city ? ', ' + esc(q.city) : '') + '</cite></blockquote>';
       }
-      return '<p class="assure"><b>14-day guarantee:</b> not what you hoped? Write us and we refund it.</p>';
+      return '<p class="assure"><b>Free:</b> download it now, keep it forever, updated editions included.</p>';
     }
 
     function bundleMath(g) {
@@ -508,7 +497,7 @@
       const sbBuy = document.getElementById('sb-buy');
       const c = g.contents || {};
       document.getElementById('sb-text').innerHTML =
-        '<b>All ' + g.includes + ' guides, ' + money(g.price) + '</b> <s>' + money(g.separate_price) + '</s>' +
+        '<b>All ' + g.includes + ' guides, free</b>' +
         '<span class="sb-sub">' + (c.pages ? c.pages + ' pages · ' : '') + c.places + ' places · ' + c.day_plans + ' ready-made days</span>';
       // Hands off to the collection's own button, so the inline email step
       // opens on the card and not inside the slim bar.
@@ -557,7 +546,7 @@
             return '<img src="/img/guide-previews/' + s + '.webp" alt="" loading="lazy" style="left:' + left + 'px; transform: rotate(' + rot + 'deg); z-index:' + i + ';">';
           }).join('');
           card.innerHTML =
-            '<span class="deal">Best value · six guides for less than the price of three</span>' +
+            '<span class="deal">Free · all six guides</span>' +
             '<h2></h2><p class="sub"></p>' +
             bundleMath(g) +
             (g.contents
@@ -570,7 +559,7 @@
               : '<p class="meta">' + (g.includes || 6) + ' complete guides · every future edition free</p>') +
             (data.admin
               ? '<p class="fine">Your admin account already has every guide unlocked below.</p>'
-              : proofFor(g.slug) + '<button class="buy" type="button">Get the collection · ' + money(g.price) + '</button><p class="fine">Instant PDFs by email · free updated editions</p>') +
+              : proofFor(g.slug) + '<button class="buy" type="button">Get the collection · Free</button><p class="fine">Instant PDFs · free updated editions</p>') +
             '<div class="fan" aria-hidden="true">' + fan + '</div>';
         } else {
           card.innerHTML =
@@ -580,8 +569,8 @@
             (live && g.admin_token
               ? '<button class="buy" type="button">Open PDF: admin</button><p class="fine">Unlocked for your admin account</p>'
               : live
-                ? proofFor(g.slug) + '<button class="buy" type="button">Get the guide · ' + money(g.price) + '</button><p class="fine">Instant PDF by email · free updated editions</p>'
-                : '<button class="soon" type="button" disabled>Coming soon</button><p class="fine">Being verified on the ground. Not for sale until it is.</p>');
+                ? proofFor(g.slug) + '<button class="buy" type="button">Get the guide · Free</button><p class="fine">Instant PDF · free updated editions</p>'
+                : '<button class="soon" type="button" disabled>Coming soon</button><p class="fine">Being verified on the ground. Not available until it is.</p>');
         }
         card.querySelector('h2').textContent = g.title;
         card.querySelector('.sub').textContent = g.subtitle;
@@ -634,46 +623,22 @@
       btn.disabled = false;
     });
 
-    async function handleReturn() {
+    // A checkout link from before the guides went free (2026-11-17) lands
+    // here with ?purchase=success&session_id=, or ?purchase=cancelled from
+    // an abandoned checkout. There is no purchase to confirm anymore — the
+    // guides are free, so point at the cards above.
+    function handleReturn() {
       const q = new URLSearchParams(location.search);
-      if (q.get('purchase') === 'cancelled') {
-        banner.className = 'banner banner--sad';
-        banner.textContent = 'Checkout cancelled. Your card was not charged.';
-      }
       if (q.get('purchase') === 'success' && q.get('session_id')) {
         banner.className = 'banner banner--ok';
-        banner.textContent = 'Payment received. Preparing your download… (a copy is on its way to your inbox too)';
-        // Send the guide email from here rather than waiting on the Stripe
-        // webhook, which misses when the free-plan service is asleep. Deduped
-        // server side against the webhook, so at most one email goes out.
-        // Fire and forget on purpose: the download below must not wait on an
-        // email send, and a failure is recoverable (the webhook may still
-        // land, and reloading this URL retries).
-        fetch('/api/cityguides/fulfill', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ session_id: q.get('session_id') })
-        }).catch(function () {});
-        try {
-          const res = await fetch('/api/cityguides/claim?session_id=' + encodeURIComponent(q.get('session_id')));
-          const data = await res.json();
-          if (data && data.bundle && Array.isArray(data.tokens)) {
-            banner.innerHTML = 'Thank you! Your collection is ready. All six are also in your inbox with re-download links.<br>' +
-              data.tokens.map(t =>
-                '<a href="/api/cityguides/download?t=' + encodeURIComponent(t.token) + '">' + t.title + '</a>'
-              ).join(' · ');
-          } else if (data && data.token) {
-            banner.innerHTML = 'Thank you! Your download is starting, and a copy with a re-download link is in your inbox. ' +
-              '<a href="/api/cityguides/download?t=' + encodeURIComponent(data.token) + '">Download again</a>';
-            window.location.href = '/api/cityguides/download?t=' + encodeURIComponent(data.token);
-          } else {
-            banner.textContent = 'Payment received! Your guide is on its way to your inbox (give it a minute or two).';
-          }
-        } catch (e) {
-          banner.textContent = 'Payment received! Your guide is on its way to your inbox (give it a minute or two).';
-        }
-        history.replaceState(null, '', '/guides');
+        banner.textContent = 'Good news: the guides are free now. Tap any guide above to download it, no checkout needed.';
+      } else if (q.get('purchase') === 'cancelled') {
+        banner.className = 'banner banner--ok';
+        banner.textContent = 'Nothing was charged, and the guides are free now. Tap any guide above to download it.';
+      } else {
+        return;
       }
+      history.replaceState(null, '', '/guides');
     }
 
     render().then(handleReturn);

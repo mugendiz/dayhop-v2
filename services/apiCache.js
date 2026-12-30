@@ -27,10 +27,15 @@
 // persist in public.api_usage so a restart can't reset the meter.
 
 const dbClient = require('./db/client');
+const { BoundedCache, estimateBytes } = require('./boundedCache');
 
-const L1_MAX = 5000;
+// 512 MB Render free tier: L1 gets a byte budget, not just a count. A
+// 5,000-entry Map of Places payloads had no safe upper bound.
+const L1_MAX = 1500;
+const L1_MAX_BYTES = 24 * 1024 * 1024;
+const L1_MAX_ENTRY_BYTES = 512 * 1024;
 const STALE_MAX_MS = 30 * 24 * 60 * 60 * 1000;
-const l1 = new Map();        // key -> { value, expires }
+const l1 = new BoundedCache({ maxEntries: L1_MAX, maxBytes: L1_MAX_BYTES, sizeOf: e => estimateBytes(e.value) + 64 });
 const inflight = new Map();  // key -> Promise<value>
 
 function hasServiceKey() {
@@ -46,9 +51,11 @@ function warnOnce(kind, err) {
 }
 
 function l1Set(key, entry) {
-  if (l1.size >= L1_MAX) l1.delete(l1.keys().next().value);
-  l1.set(key, entry);
+  if (estimateBytes(entry.value) > L1_MAX_ENTRY_BYTES) return false; // L2 still holds it
+  // Keep expired entries only for the stale-on-error window, then prune.
+  return l1.set(key, entry, { expires: entry.expires + STALE_MAX_MS });
 }
+function l1Get(key) { return l1.get(key); }
 
 async function readL2(key) {
   if (!hasServiceKey()) return null;
@@ -88,7 +95,7 @@ function writeL2(key, value, expires) {
  */
 async function cached({ key, ttlMs, fetch }) {
   const now = Date.now();
-  const hit = l1.get(key);
+  const hit = l1Get(key);
   if (hit && hit.expires > now) return hit.value;
   if (inflight.has(key)) return inflight.get(key);
 
@@ -134,7 +141,7 @@ async function peekMany(keys) {
   const now = Date.now();
   const missing = [];
   for (const k of new Set(keys)) {
-    const hit = l1.get(k);
+    const hit = l1Get(k);
     if (hit && hit.expires > now) out.set(k, hit.value);
     else missing.push(k);
   }
@@ -314,6 +321,8 @@ function usageStatus() {
     // Scheduled venue-index refresh calls today (not under the cap).
     index_calls: { ...usage.index },
     l1_entries: l1.size,
+    l1_bytes: l1.stats().bytes,
+    l1_max_bytes: L1_MAX_BYTES,
     l2: hasServiceKey()
   };
 }
@@ -324,4 +333,4 @@ function _reset() {
   usage = { day: TORONTO_DAY.format(new Date()), calls: {}, usd: 0, photoUsd: 0, blocked: 0, index: {}, loaded: true };
 }
 
-module.exports = { cached, peekMany, spend, usageStatus, loadUsage, COST_USD, _reset };
+module.exports = { cached, peekMany, spend, usageStatus, loadUsage, COST_USD, _reset, _l1Stats: () => l1.stats() };

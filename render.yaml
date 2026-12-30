@@ -9,7 +9,7 @@ services:
     runtime: node
     plan: free
     buildCommand: npm install
-    startCommand: node server.js
+    startCommand: node --max-old-space-size=384 server.js
     healthCheckPath: /health
     autoDeploy: true # every push to main redeploys
     envVars:

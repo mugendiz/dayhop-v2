@@ -1,0 +1,25 @@
+.winter-home{margin:28px auto 8px;max-width:1120px;text-align:left;background:rgba(255,255,255,.92);border:1px solid rgba(16,42,46,.14);border-radius:24px;padding:22px;box-shadow:0 18px 50px rgba(16,42,46,.14);color:#102A2E}
+.winter-kicker{font-family:'Space Grotesk',monospace;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#3F6F5C;margin:0 0 6px}
+.winter-home h2{font-family:'Satoshi',system-ui,sans-serif;font-size:clamp(28px,4vw,44px);line-height:1.05;letter-spacing:-.02em;margin:0}
+.winter-sub{font-size:18px;font-weight:600;margin:8px 0 2px}
+.winter-support,.winter-note{color:#2C4A4E;margin:4px 0}
+.winter-rule{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.winter-rule span{background:#102A2E;color:#fff;border-radius:999px;padding:7px 12px;font-weight:700;font-size:13px}
+.winter-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:16px 0}
+.winter-controls button,.winter-controls input{font:inherit;border:1px solid rgba(16,42,46,.2);border-radius:999px;padding:9px 13px;background:#fff;color:#102A2E}
+.winter-controls button{cursor:pointer;font-weight:700}
+.winter-controls button[aria-pressed="true"]{background:#FF6B4A;border-color:#FF6B4A;color:#fff}
+.winter-controls input{min-width:min(260px,100%)}
+.winter-banner{border-radius:16px;padding:14px 16px;background:#EEF6F1;border:1px solid rgba(63,111,92,.25);margin:14px 0}
+.winter-banner[data-state="watch"]{background:#FFF4D6;border-color:rgba(180,120,0,.35)}
+.winter-banner[data-state="warning"]{background:#FFE9E3;border-color:rgba(225,80,47,.4)}
+.winter-banner h3{margin:0 0 4px;font-family:'Satoshi',system-ui,sans-serif}
+.winter-banner ul{margin:8px 0 0;padding-left:20px}
+.winter-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:16px 0}
+.winter-card{background:#FBF7EE;border:1px solid rgba(16,42,46,.13);border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:7px}
+.winter-card h3{margin:0;font-family:'Satoshi',system-ui,sans-serif;line-height:1.2}
+.winter-card p{margin:0;color:#2C4A4E;font-size:14.5px}
+.winter-meta{font-family:'Space Grotesk',monospace;font-size:12px;color:#3F6F5C}
+.winter-card button,.winter-card a{margin-top:auto;font-weight:700;color:#E1502F;background:none;border:0;padding:0;text-align:left;cursor:pointer;text-decoration:none;font:inherit}
+.winter-section-title{font-family:'Satoshi',system-ui,sans-serif;margin:22px 0 4px}
+@media(max-width:640px){.winter-home{padding:17px;border-radius:18px}.winter-controls input{flex:1}.winter-grid{grid-template-columns:1fr}}

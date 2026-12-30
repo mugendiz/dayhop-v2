@@ -1,19 +1,17 @@
 // routes/cityGuides.js — DayHop V2
-// Paid city nature guides ($20 PDF).
+// City nature guides (PDF), free since 2026-11-17.
 //
 //   GET  /api/cityguides                 → registry for the /guides page + feed card
-//   POST /api/cityguides/checkout        → { slug } → Stripe Checkout URL (guests welcome)
-//   GET  /api/cityguides/claim?session_id= → paid session → { token, slug } for
-//                                          instant download on the success page
-//   POST /api/cityguides/fulfill         → { session_id } → send the email now
+//   POST /api/cityguides/free            → { slug, email? } → signed download
+//                                          token (bundle: one token per live
+//                                          guide); an email sends a copy
 //   GET  /api/cityguides/download?t=     → signed token → the PDF itself
 //
-// Fulfillment (email + ledger) used to ride the Stripe webhook alone. It no
-// longer does: the thank-you page calls /fulfill on the way back from Stripe,
-// and whichever path arrives first wins — deduped on the session id inside
-// services/billing.fulfillCheckoutSessionOnce. A webhook cannot be the only
-// delivery path for a paid product on a free-plan Render service that sleeps;
-// see the comment on that function for what Stripe reported on 2026-09-10.
+// The paid flow is dormant, not deleted: POST /checkout, GET /claim and
+// POST /fulfill answer 410 GONE, so an old link or a stale client fails
+// loudly instead of silently selling nothing. The webhook path that used
+// to fulfill purchases still exists in services/billing.js for legacy
+// Stripe events; no new checkout session can be created.
 
 const crypto = require('crypto');
 const express = require('express');
@@ -21,7 +19,6 @@ const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const cityGuides = require('../services/cityGuides');
 const analytics = require('../services/analytics');
-const billing = require('../services/billing');
 const { isAdmin } = require('../services/entitlements');
 
 // Admins get every guide unlocked: the signed-in admin account (attachUser
@@ -69,171 +66,72 @@ router.get('/', (req, res) => {
 // minting them in bulk.
 const checkoutLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false });
 
-// Where the buyer lands after Stripe. Allow-listed by key — the client never
-// supplies a URL, only a name from this table.
-const RETURN_PATHS = {
-  'richmond-hill-letter': {
-    success: '/guides/richmond-hill/thanks?session_id={CHECKOUT_SESSION_ID}',
-    cancel: '/guides/richmond-hill?purchase=cancelled'
-  }
-};
 
-// The running promo is pre-applied for the buyer instead of waiting to be
-// typed: every guide checkout opened between Aug 24 and Sep 8 was abandoned
-// on a full-price screen. The window itself lives in services/promo.js —
-// see the header there for why it is no longer written out in six places.
-const { promoParams } = require('../services/promo');
-router.promoParams = promoParams;
 
-router.post('/checkout', checkoutLimiter, async (req, res) => {
-  const stripe = getStripe();
-  if (!stripe) return res.status(503).json({ error: 'NOT_CONFIGURED', message: 'Purchases are not available right now.' });
+// ---------- free download ----------
+// Since 2026-11-17 the guides are free: this endpoint mints the same signed
+// download token the paid flow used to, with no Stripe step. An optional
+// email in the body sends a copy via Resend (emailGuide); a failed email
+// never blocks the download — the token is the deliverable. Rate-limited
+// like the old checkout: a free PDF still costs a render.
+router.post('/free', checkoutLimiter, async (req, res) => {
   const slug = typeof (req.body && req.body.slug) === 'string' ? req.body.slug.trim() : '';
   const isBundle = slug === cityGuides.BUNDLE.slug;
   const guide = isBundle ? cityGuides.BUNDLE : cityGuides.bySlug(slug);
   if (!guide || (!isBundle && guide.status !== 'live')) {
     return res.status(404).json({ error: 'UNKNOWN_GUIDE', message: 'That guide is not available yet.' });
   }
-  try {
-    const origin = `${req.protocol}://${req.get('host')}`;
-    // Email-first checkout (2026-10-19): guests used to go straight to
-    // Stripe and bounce before typing an email there — 20 of 23 historical
-    // sessions have no customer email, which made recovery impossible. The
-    // buyer types their email on dayhop.quest first; Stripe gets it as
-    // customer_email (prefilled, still editable there), and the attempt is
-    // recorded for the 60-minute recovery sweep (services/checkoutRecovery).
-    // client_reference_id ties the sale to a signed-in owner when there is
-    // one (analytics only — the download link is the entitlement).
-    const ownerId = (req.user && req.user.id) ||
-      (typeof (req.body && req.body.owner_id) === 'string' ? req.body.owner_id.trim().slice(0, 80) : null);
-    const { normalizeEmail } = require('../services/checkoutRecovery');
-    const email = normalizeEmail(req.body && req.body.email) ||
-      normalizeEmail(req.user && req.user.email);
-    if (!email) {
-      return res.status(400).json({ error: 'NEED_EMAIL', message: 'Add your email so we can send your guide.' });
-    }
-    const ret = RETURN_PATHS[req.body && req.body.return] || null;
-    // Keyed-ad tracking: each channel sends its own src so conversions are
-    // attributable per channel in analytics and in Stripe metadata.
-    const src = /^[a-z0-9_-]{1,32}$/.test(String((req.body && req.body.src) || '')) ? req.body.src : undefined;
-    const params = {
-      mode: 'payment',
-      line_items: [{
-        quantity: 1,
-        price_data: {
-          currency: cityGuides.CURRENCY,
-          unit_amount: isBundle ? cityGuides.BUNDLE.price_cents : cityGuides.PRICE_CENTS,
-          product_data: {
-            name: guide.title,
-            description: isBundle
-              ? 'All six DayHop city guides as PDFs, delivered by email — free updated editions included.'
-              : `${guide.subtitle} PDF, delivered by email — free updated editions included.`
-          }
-        }
-      }],
-      client_reference_id: ownerId || undefined,
-      customer_email: email,
-      metadata: Object.assign({ guide: guide.slug }, src ? { src } : {}),
-      // The invoice carries the guide slug so billing.js books this sale to
-      // 'other_income' in the ledger instead of 'uncategorized'.
-      invoice_creation: { enabled: true, invoice_data: { metadata: { guide: guide.slug } } },
-      ...promoParams(),
-      success_url: origin + (ret ? ret.success : '/guides?purchase=success&session_id={CHECKOUT_SESSION_ID}'),
-      cancel_url: origin + (ret ? ret.cancel : '/guides?purchase=cancelled')
-    };
-    let session;
-    try {
-      session = await stripe.checkout.sessions.create(params);
-    } catch (err) {
-      if (!params.discounts) throw err;
-      // A deactivated or expired promo must never block a sale.
-      console.warn('[city-guides] auto promo rejected, retrying without it:', err.message);
-      delete params.discounts;
-      params.allow_promotion_codes = true;
-      session = await stripe.checkout.sessions.create(params);
-    }
-    analytics.recordEvent({ type: 'guide_checkout_started', ownerKey: ownerId || 'anon', meta: Object.assign({ guide: guide.slug }, src ? { src } : {}) });
-    // Record the attempt for abandoned-checkout recovery. Fail-soft: a DB
-    // hiccup here must never block the sale in flight.
-    require('../services/checkoutRecovery').recordAttempt({
-      email, productType: 'guide', productLabel: guide.title,
-      guideSlug: guide.slug, stripeSessionId: session.id
-    }).catch(err => console.warn('[city-guides] attempt record failed (non-fatal):', err.message));
-    res.json({ url: session.url });
-  } catch (err) {
-    console.error('[city-guides] checkout failed:', err.message);
-    res.status(502).json({ error: 'CHECKOUT_FAILED', message: 'Could not start checkout. Please try again.' });
+  const email = (req.body && typeof req.body.email === 'string' && req.body.email.trim()) || null;
+  const emailValid = email && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
+  if (email && !emailValid) {
+    return res.status(400).json({ error: 'BAD_EMAIL', message: 'That email address does not look right.' });
   }
+  const ownerId = (req.user && req.user.id) ||
+    (typeof (req.body && req.body.owner_id) === 'string' ? req.body.owner_id.trim().slice(0, 80) : null);
+  const src = /^[a-z0-9_-]{1,32}$/.test(String((req.body && req.body.src) || '')) ? req.body.src : undefined;
+  analytics.recordEvent({ type: 'guide_downloaded', ownerKey: ownerId || 'anon', meta: Object.assign({ guide: slug, free: true }, src ? { src } : {}) });
+  if (isBundle) {
+    const tokens = cityGuides.GUIDES.filter(g => g.status === 'live')
+      .map(g => ({ slug: g.slug, title: g.title, token: cityGuides.signToken(g.slug) }));
+    let emailed = null;
+    if (emailValid) {
+      const result = await cityGuides.emailGuide(slug, email.trim()).catch(err => `email error: ${err.message}`);
+      if (/email sent/.test(result)) emailed = email.trim();
+    }
+    return res.json(Object.assign({ slug, free: true, bundle: true, tokens }, emailed ? { emailed } : {}));
+  }
+  const token = cityGuides.signToken(slug);
+  let emailed = null;
+  if (emailValid) {
+    const result = await cityGuides.emailGuide(slug, email.trim()).catch(err => `email error: ${err.message}`);
+    if (/email sent/.test(result)) emailed = email.trim();
+  }
+  return res.json(Object.assign({ slug, free: true, token }, emailed ? { emailed } : {}));
 });
 
-// Instant delivery on the success page: swap a paid session id for a signed
-// download token. Session ids are unguessable, so possession + paid status
-// is proof of purchase; the token it mints is scoped to that guide only.
-router.get('/claim', async (req, res) => {
-  const stripe = getStripe();
-  if (!stripe) return res.status(503).json({ error: 'NOT_CONFIGURED' });
-  const sid = typeof req.query.session_id === 'string' ? req.query.session_id.trim() : '';
-  if (!/^cs_[A-Za-z0-9_]+$/.test(sid)) return res.status(400).json({ error: 'BAD_SESSION' });
-  try {
-    const session = await stripe.checkout.sessions.retrieve(sid);
-    const slug = session.metadata && session.metadata.guide;
-    const isBundle = slug === cityGuides.BUNDLE.slug;
-    // 'no_payment_required' = a completed checkout where a 100%-off promo
-    // (e.g. an owner/partner code) zeroed the total — still a real purchase.
-    const settled = session.payment_status === 'paid' || session.payment_status === 'no_payment_required';
-    if (!settled || !slug || (!isBundle && !cityGuides.bySlug(slug))) {
-      return res.status(402).json({ error: 'NOT_PAID', message: 'This purchase has not completed.' });
-    }
-    if (isBundle) {
-      const tokens = cityGuides.GUIDES.filter(g => g.status === 'live')
-        .map(g => ({ slug: g.slug, title: g.title, token: cityGuides.signToken(g.slug) }));
-      return res.json({ slug, bundle: true, tokens });
-    }
-    res.json({ slug, token: cityGuides.signToken(slug) });
-  } catch (err) {
-    console.warn('[city-guides] claim failed:', err.message);
-    res.status(404).json({ error: 'UNKNOWN_SESSION' });
-  }
+// The paid checkout is gone: the guides are free since 2026-11-17. This
+// stays as a loud 410 so a stale client or an old link fails visibly
+// instead of opening a checkout that can never complete.
+router.post('/checkout', checkoutLimiter, (req, res) => {
+  return res.status(410).json({ error: 'GONE', message: 'DayHop guides are free now. Use POST /api/cityguides/free instead.' });
 });
 
-// The thank-you page's half of fulfillment: deliver the guide email now,
-// rather than hoping the Stripe webhook reaches a service that may be asleep.
-//
-// The session id is the authorization. It is unguessable, Stripe hands it only
-// to the buyer through success_url, and every fact used to fulfill is read back
-// from Stripe rather than taken from the request — so the worst a stranger with
-// a valid session id can do is re-trigger an email to the address that already
-// bought the guide, once, which the dedupe then blocks anyway.
-//
-// POST, not GET, because it sends mail: a prefetcher or link scanner must not
-// be able to trigger it by following a URL.
-router.post('/fulfill', checkoutLimiter, async (req, res) => {
-  const stripe = getStripe();
-  if (!stripe) return res.status(503).json({ error: 'NOT_CONFIGURED' });
-  const sid = typeof (req.body && req.body.session_id) === 'string' ? req.body.session_id.trim() : '';
-  if (!/^cs_[A-Za-z0-9_]+$/.test(sid)) return res.status(400).json({ error: 'BAD_SESSION' });
-  try {
-    const session = await stripe.checkout.sessions.retrieve(sid);
-    // Same settled test as /claim: 'no_payment_required' is a completed
-    // checkout a 100%-off promo zeroed, which is still a real purchase.
-    const settled = session.payment_status === 'paid' || session.payment_status === 'no_payment_required';
-    if (!settled) return res.status(402).json({ error: 'NOT_PAID', message: 'This purchase has not completed.' });
-    const outcome = await billing.fulfillCheckoutSessionOnce(session, 'thanks-page');
-    console.log('[city-guides] fulfill via thanks page:', outcome);
-    res.json({ fulfilled: true });
-  } catch (err) {
-    // Never fail the buyer's page over this. They already have the download
-    // link from /claim; the email is the durable copy, and the webhook (or a
-    // reload of this page) can still deliver it.
-    console.error('[city-guides] thanks-page fulfill failed:', err.message);
-    res.status(502).json({ error: 'FULFILL_FAILED' });
-  }
+// The claim endpoint died with paid checkout: there is no purchase to
+// confirm anymore. Loud 410, same as /checkout above.
+router.get('/claim', (req, res) => {
+  return res.status(410).json({ error: 'GONE', message: 'DayHop guides are free now. Use POST /api/cityguides/free instead.' });
+});
+
+// The thank-you-page fulfill endpoint died with paid checkout: there is
+// no purchase to fulfill anymore. Loud 410, same as /checkout above.
+router.post('/fulfill', checkoutLimiter, (req, res) => {
+  return res.status(410).json({ error: 'GONE', message: 'DayHop guides are free now. Use POST /api/cityguides/free instead.' });
 });
 
 router.get('/download', async (req, res) => {
   const slug = cityGuides.verifyToken(req.query.t);
   if (!slug) {
-    return res.status(403).send('This download link is invalid or has expired. Reply to your receipt email or write admin@dayhop.quest and we\'ll send a fresh one.');
+    return res.status(403).send('This download link is invalid or has expired. Write to admin@dayhop.quest and we\'ll send a fresh one.');
   }
   try {
     const pdf = await cityGuides.getPdf(slug);

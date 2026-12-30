@@ -22,6 +22,7 @@ const venueIndex = require('../services/venueIndex');
 const { MODE_PROMPTS, CORRIDOR_QUERY } = require('../data/feedPrompts');
 const sponsors = require('../services/sponsors');
 const talkOfTown = require('../services/talkOfTown');
+const { BoundedCache } = require('../services/boundedCache');
 const { isHalloweenThemed } = require('../services/venueGates');
 
 // Home-feed layout. 'top5' (TOP5_FEED=on): Top 5 picks → one sponsor /
@@ -40,8 +41,8 @@ const GTA_CENTER = { lat: 43.6532, lng: -79.3832 };
 // One entry per (city|coords-grid|daypart). 30 minutes keeps partner-API
 // usage flat while staying fresh enough for weather/daypart shifts.
 const CACHE_TTL_MS = 30 * 60 * 1000;
-const CACHE_MAX_ENTRIES = 200;
-const cache = new Map();
+const CACHE_MAX_ENTRIES = 80;
+const cache = new BoundedCache({ maxEntries: CACHE_MAX_ENTRIES, maxBytes: 16 * 1024 * 1024, ttlMs: CACHE_TTL_MS });
 
 // Section size ceilings; overlaps are deduped and the pool is already
 // quality-gated (candidates.js). The named sections stay tight and curated
@@ -73,7 +74,6 @@ router.post('/', async (req, res) => {
       ]);
       base = Object.assign(gathered, { sky });
       if (gathered.candidates.length) {
-        if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value);
         cache.set(key, { at: Date.now(), base });
       }
     }
@@ -791,7 +791,13 @@ function toBrowseIdea(c) {
 // the keep-alive tick; a no-op while the entries are still fresh, so the
 // partner-API cost is at most one gather per mode per TTL window.
 const GTA_WIDE_CITY = 'Across the GTA'; // mirrors GTA_WIDE in public/app.js
-async function warmDefaultPool() {
+let warmInFlight = null;
+function warmDefaultPool() {
+  if (warmInFlight) return warmInFlight;
+  warmInFlight = warmDefaultPoolOnce().finally(() => { warmInFlight = null; });
+  return warmInFlight;
+}
+async function warmDefaultPoolOnce() {
   for (const mode of ['rr', 'adventure']) {
     const key = cacheKey(GTA_WIDE_CITY, null, mode, null);
     const hit = cache.get(key);
@@ -802,7 +808,6 @@ async function warmDefaultPool() {
         getSkyTonight(GTA_CENTER)
       ]);
       if (gathered.candidates.length) {
-        if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value);
         cache.set(key, { at: Date.now(), base: Object.assign(gathered, { sky }) });
         console.log(`[browse] warmed default pool (${mode}): ${gathered.candidates.length} candidates`);
       }
@@ -820,6 +825,7 @@ module.exports.warmDefaultPool = warmDefaultPool;
 // Cost invariants (test/browseDaypart.test.js): the pool key and prompt must
 // stay daypart-free, and daypart ordering must be pure.
 module.exports.cacheKey = cacheKey;
+module.exports._cacheStats = () => cache.stats();
 module.exports.syntheticPrompt = syntheticPrompt;
 module.exports.daypartOrder = daypartOrder;
 // Exported for the card-badge invariant test (test/ideaOpenNow.test.js) —

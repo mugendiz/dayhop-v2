@@ -151,7 +151,7 @@ function sanitizeAttrib(raw) {
 
 // ---------- in-memory mirror ----------
 // events: bounded ring so a long-lived process can't grow unbounded.
-const MIRROR_MAX = 20000;
+const MIRROR_MAX = 10000;
 const mirror = [];
 
 function hasServiceKey() {
@@ -617,13 +617,20 @@ function aggregate(events) {
 // userActivity() each ran it on every admin page load — on the same single
 // CPU that serves real traffic.
 let eventsCache = null; // { at, result }
+let eventsInFlight = null;
 const EVENTS_CACHE_TTL_MS = 60 * 1000;
 
 async function fetchEvents() {
   if (eventsCache && Date.now() - eventsCache.at < EVENTS_CACHE_TTL_MS) return eventsCache.result;
-  const result = await fetchEventsUncached();
-  eventsCache = { at: Date.now(), result };
-  return result;
+  if (eventsInFlight) return eventsInFlight;
+  eventsInFlight = fetchEventsUncached().then(result => {
+    eventsCache = { at: Date.now(), result };
+    // Actively release the multi-MB 20k-row window; lazy expiry retained it
+    // until the next admin visit, potentially for the life of the process.
+    setTimeout(() => { if (eventsCache && eventsCache.result === result) eventsCache = null; }, EVENTS_CACHE_TTL_MS).unref();
+    return result;
+  }).finally(() => { eventsInFlight = null; });
+  return eventsInFlight;
 }
 
 async function fetchEventsUncached() {

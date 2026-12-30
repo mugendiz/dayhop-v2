@@ -1,12 +1,14 @@
-// test/guidePromo.test.js — the running promo is pre-applied on guide
-// checkouts while it runs, the code box comes back by itself once it expires,
-// and the window we advertise can never outlast the Stripe code behind it.
+// test/guidePromo.test.js — the running promo window logic (services/promo).
+// The promo used to be pre-applied on guide checkouts; since 2026-11-17 the
+// guides are free and there is no checkout to pre-apply it to, so the route
+// no longer re-exports promoParams. The window logic itself still feeds
+// /api/config and the offer scripts, so it stays covered here, imported
+// from the service where it lives.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const cityGuidesRoute = require('../routes/cityGuides');
-const { promoParams } = cityGuidesRoute;
 const promo = require('../services/promo');
+const { promoParams } = promo;
 
 const DURING = promo.ENDS_MS - 60_000;
 const AFTER = promo.ENDS_MS + 1;
@@ -28,13 +30,13 @@ test('GUIDE_AUTO_PROMO=off turns the pre-applied discount off', () => {
   assert.deepEqual(promoParams(DURING, { GUIDE_AUTO_PROMO: 'off' }), { allow_promotion_codes: true });
 });
 
-test('the route and the client are served the same window', () => {
+test('the config and the service agree on the same window', () => {
   const cfg = promo.publicConfig(DURING);
   assert.equal(cfg.active, true);
   assert.equal(cfg.code, promo.CODE);
   assert.equal(Date.parse(cfg.endsUtc), promo.ENDS_MS);
-  // Whatever the strip says, checkout must agree at the same instant.
-  assert.ok(promoParams(DURING, {}).discounts, 'strip on but checkout at full price');
+  // Whatever the config says, the params must agree at the same instant.
+  assert.ok(promoParams(DURING, {}).discounts, 'config on but params at full price');
   assert.equal(promo.publicConfig(AFTER).active, false);
   assert.deepEqual(promoParams(AFTER, {}), { allow_promotion_codes: true });
 });

@@ -24,6 +24,7 @@ const { normalizeMode } = require('../services/grok');
 const { gatherCandidates, sanitizeCoords, fallbackIdea, parseDateWindow, DEFAULT_CITY } = require('../services/candidates');
 const { enrichIdeaImages } = require('../services/ideaPhotos');
 const talkOfTown = require('../services/talkOfTown');
+const { BoundedCache } = require('../services/boundedCache');
 
 // Wider pages sweep further out; the local sections adjust their distance
 // bands to match ("worth the drive" = genuinely beyond the local band).
@@ -56,8 +57,8 @@ const normTitle = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ')
 // fresh), and only when a user's excludes drain the cached pool below a
 // usable feed does the press fall through to a real gather.
 const POOL_TTL_MS = 10 * 60 * 1000;
-const POOL_CACHE_MAX = 50;
-const poolCache = new Map(); // key -> { at, gathered }
+const POOL_CACHE_MAX = 30;
+const poolCache = new BoundedCache({ maxEntries: POOL_CACHE_MAX, maxBytes: 8 * 1024 * 1024, ttlMs: POOL_TTL_MS });
 
 function poolKey(city, coords, mode, wider, dateWindow, prompt) {
   const grid = coords
@@ -115,7 +116,6 @@ router.post('/', async (req, res) => {
       // uncacheable full fan-out, and the client auto-fires Next on scroll.
       shared = await gatherCandidates(prompt, city, '', null, coords, mode, dateWindow, gatherOpts);
       if (shared.candidates.length) {
-        if (poolCache.size >= POOL_CACHE_MAX) poolCache.delete(poolCache.keys().next().value);
         poolCache.set(key, { at: Date.now(), gathered: shared });
       }
     }
